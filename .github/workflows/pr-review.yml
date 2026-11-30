@@ -469,7 +469,8 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           prompt: ${{ steps.prompt.outputs.text }}
           # Named bots only (never `*`): lets e.g. a PR opened by Claude itself
-          # be reviewed on its `opened` event.
+          # be reviewed on its `opened` event. should-review.sh skips events
+          # from any other bot actor, so this check does not fail the job.
           allowed_bots: ${{ needs.config.outputs.allowed_bots }}
           # Only the commands the prompt needs: `gh pr view` and `gh pr diff`.
           # No git (aliases, `--output`, `--no-index`, external diff and

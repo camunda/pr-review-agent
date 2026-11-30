@@ -69,7 +69,7 @@ vault:
 agent:
   model: ""                            # optional; passed as `--model` to Claude Code
   dedup_model: claude-sonnet-5         # model for the duplicate-finding filter
-  allowed_bots: []                     # bot logins allowed to trigger a review (never "*")
+  allowed_bots: []                     # bot logins allowed to trigger a review (never "*"); runs by other bots are skipped
   timeout_minutes: 15                  # 5-60, review job timeout
 
 triggers:
@@ -107,6 +107,22 @@ notifications:
   # Tagged when the agent's session transcript was not captured.
   capture_alert_mentions: ["@my-user", "@camunda/my-team"]
 ```
+
+### Runs started by bots
+
+claude-code-action refuses to run when the actor of the event (`github.actor`) is a bot
+that is not in `agent.allowed_bots`, for example when a bot pushes to a PR or adds a label.
+The config job checks the same login first and skips the review instead, so the run
+does not fail. A login counts as a bot when it ends in `[bot]`, or when the event sender
+is that login and is not a `User` account. Names in `agent.allowed_bots` match without
+the `[bot]` suffix and ignore case: `claude` allows `claude[bot]`.
+
+- `triggers.skip_authors` is about the PR author. This check is about who triggered
+  the event. A human who pushes to a PR that a bot opened still gets a review, unless the
+  bot is in `triggers.skip_authors`.
+- An Actions re-run keeps the original actor, so re-running a skipped run skips again.
+  To review the latest commit, a human adds `triggers.opt_in_label` to the PR (removes
+  and adds it again if it is already there).
 
 ### Capping automatic reviews
 

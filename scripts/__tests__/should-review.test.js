@@ -9,11 +9,14 @@ const { runScript, tmpdir, resolveConfig, ghStubDir, MINIMAL_CONFIG } = require(
 const { file: CONFIG_FILE } = resolveConfig(MINIMAL_CONFIG);
 const { file: CAP_CONFIG } = resolveConfig(`${MINIMAL_CONFIG}\ntriggers:\n  max_auto_reviews: 3\n`);
 const { file: DRAFTS_CONFIG } = resolveConfig(`${MINIMAL_CONFIG}\ntriggers:\n  review_drafts: true\n`);
+const { file: BOTS_CONFIG } = resolveConfig(`${MINIMAL_CONFIG}\nagent:\n  allowed_bots: [claude, Some-App]\n`);
 
-function event({ action = 'opened', number = 7, draft = false, labels = [], label, author = 'alice', headRepo = 'acme/widgets' } = {}) {
+/** `actor` is the event sender; decide() also passes it as GITHUB_ACTOR unless overridden. */
+function event({ action = 'opened', number = 7, draft = false, labels = [], label, author = 'alice', headRepo = 'acme/widgets', actor = 'alice', actorType = actor.endsWith('[bot]') ? 'Bot' : 'User' } = {}) {
   return {
     action,
     ...(label ? { label: { name: label } } : {}),
+    sender: { login: actor, type: actorType },
     pull_request: {
       number,
       draft,
@@ -38,6 +41,7 @@ ${ghFails ? 'echo "gh: Server Error (HTTP 500)" >&2; exit 1' : `cat '${reviewsFi
     cwd: dir,
     env: {
       GITHUB_EVENT_NAME: eventName, GITHUB_EVENT_PATH: evPath, GITHUB_REPOSITORY: 'acme/widgets', CONFIG_FILE: config,
+      GITHUB_ACTOR: ev.sender ? ev.sender.login : '',
       PATH: `${bin}:${process.env.PATH}`, GITHUB_RUN_ATTEMPT: '1', ...env,
     },
   });
@@ -86,6 +90,75 @@ test('a skip_authors PR is skipped, judged by PR author', () => {
 test('a labeled event only triggers for the opt-in label', () => {
   assert.strictEqual(decide(event({ action: 'labeled', label: 'review/needs-human', labels: ['review/needs-human'] })).run, 'false');
   assert.strictEqual(decide(event({ action: 'labeled', label: 'ai-review', labels: ['ai-review'] })).run, 'true');
+});
+
+// claude-code-action fails the job when GITHUB_ACTOR is a bot that is not in
+// allowed_bots. should-review skips those events instead, on the same login.
+test('a bot actor that is not in allowed_bots is skipped, not failed later', () => {
+  const out = decide(event({ action: 'synchronize', actor: 'claude[bot]' }));
+  assert.strictEqual(out.run, 'false');
+  assert.strictEqual(out.skip_reason, 'bot actor claude[bot] is not in agent.allowed_bots (add the ai-review label to request a review)');
+  assert.match(out.stderr, /should-review: skipping \(bot actor claude\[bot\]/);
+});
+
+test('a bot actor is skipped on a PR whose author is not in skip_authors', () => {
+  // e.g. renovate[bot] pushes to (or rebases) a PR a human opened.
+  const out = decide(event({ action: 'synchronize', author: 'alice', actor: 'renovate[bot]' }));
+  assert.strictEqual(out.run, 'false');
+  assert.match(out.skip_reason, /^bot actor renovate\[bot\]/);
+});
+
+test('a bot actor in allowed_bots is reviewed, matched without [bot] and case-insensitively', () => {
+  assert.strictEqual(decide(event({ action: 'synchronize', actor: 'claude[bot]' }), { config: BOTS_CONFIG }).run, 'true');
+  assert.strictEqual(decide(event({ actor: 'some-app[bot]' }), { config: BOTS_CONFIG }).run, 'true');
+  const other = decide(event({ actor: 'other-app[bot]' }), { config: BOTS_CONFIG });
+  assert.strictEqual(other.run, 'false');
+  assert.match(other.skip_reason, /^bot actor other-app\[bot\]/);
+});
+
+test('an app actor without the [bot] suffix is a bot when the sender type says so', () => {
+  const out = decide(event({ actor: 'Copilot', actorType: 'Bot' }));
+  assert.strictEqual(out.run, 'false');
+  assert.match(out.skip_reason, /^bot actor Copilot /);
+  assert.strictEqual(decide(event({ actor: 'copilot', actorType: 'Bot' }), { config: resolveConfig(`${MINIMAL_CONFIG}\nagent:\n  allowed_bots: [Copilot]\n`).file }).run, 'true');
+});
+
+test('the sender type only counts when the sender is the actor', () => {
+  // GITHUB_ACTOR decides, as in claude-code-action; a bot sender with a human actor is reviewed.
+  assert.strictEqual(decide(event({ actor: 'some-app', actorType: 'Bot' }), { env: { GITHUB_ACTOR: 'alice' } }).run, 'true');
+  // A [bot] actor is a bot whatever the sender says.
+  assert.strictEqual(decide(event({ actor: 'alice' }), { env: { GITHUB_ACTOR: 'claude[bot]' } }).run, 'false');
+});
+
+test('human actors are unaffected: pushes, the opt-in label and bot-authored PRs', () => {
+  assert.strictEqual(decide(event({ action: 'synchronize', actor: 'alice' })).run, 'true');
+  // A human adds the opt-in label to a PR that a bot opened or pushed to.
+  assert.strictEqual(decide(event({ action: 'labeled', label: 'ai-review', labels: ['ai-review'], author: 'claude[bot]', actor: 'alice' })).run, 'true');
+  // A human pushing to a skip_authors PR keeps the existing skip and its reason.
+  assert.match(decide(event({ action: 'synchronize', author: 'renovate[bot]', actor: 'alice' })).skip_reason, /skip_authors/);
+});
+
+test('a bot adding the opt-in label is skipped too', () => {
+  const out = decide(event({ action: 'labeled', label: 'ai-review', labels: ['ai-review'], actor: 'some-app[bot]' }));
+  assert.strictEqual(out.run, 'false');
+  assert.match(out.skip_reason, /^bot actor some-app\[bot\]/);
+});
+
+test('existing skip reasons win over the bot-actor skip', () => {
+  assert.match(decide(event({ author: 'renovate[bot]', actor: 'renovate[bot]' })).skip_reason, /skip_authors/);
+  assert.match(decide(event({ headRepo: 'mallory/widgets', actor: 'claude[bot]' })).skip_reason, /fork/);
+  assert.match(decide(event({ draft: true, actor: 'claude[bot]' })).skip_reason, /draft/);
+});
+
+test('a bot actor never reaches the cap check or raises the cap notice', () => {
+  const out = decide(event({ action: 'synchronize', actor: 'claude[bot]' }), { config: CAP_CONFIG, reviews: agentReviews(9) });
+  assert.strictEqual(out.run, 'false');
+  assert.strictEqual(out.cap_reached, undefined);
+  assert.deepStrictEqual(out.ghCalls, []);
+});
+
+test('without GITHUB_ACTOR the actor check is not made', () => {
+  assert.strictEqual(decide(event({ actor: 'claude[bot]' }), { env: { GITHUB_ACTOR: '' } }).run, 'true');
 });
 
 test('pull_request_target is never reviewed', () => {
