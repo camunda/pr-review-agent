@@ -58,13 +58,13 @@ on:
         default: ""
       vault_auth_method:
         description: >-
-          How the `config` job logs in to Vault: "approle" (VAULT_ROLE_ID,
-          VAULT_SECRET_ID) or "jwt" (GitHub OIDC: VAULT_JWT_PATH,
-          VAULT_JWT_ROLE, VAULT_JWT_AUDIENCE). Either way the calling job must
-          grant `id-token: write`. The agent's job never logs in to Vault.
+          How the `config` job logs in to Vault: "jwt" (GitHub OIDC:
+          VAULT_JWT_PATH, VAULT_JWT_ROLE, VAULT_JWT_AUDIENCE) or the deprecated
+          "approle" (VAULT_ROLE_ID, VAULT_SECRET_ID). Either way the calling job
+          must grant `id-token: write`. The agent's job never logs in to Vault.
         required: false
         type: string
-        default: approle
+        default: jwt
     secrets:
       VAULT_ADDR:
         required: true
