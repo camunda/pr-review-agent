@@ -35,7 +35,10 @@ flowchart LR
    key. It re-derives the escalation paths from the changed-file list (including the old
    path of renamed files) and turns any
    match into NEEDS_HUMAN, whatever the agent wrote. A confidence below 0.85, malformed
-   values or a gate error also result in NEEDS_HUMAN.
+   values or a gate error also result in NEEDS_HUMAN. The checklist of blockers in the
+   summary is display only: `decide` groups its items with the rubric that the review
+   job uploads before the agent runs, and a wrong group changes only the text, never
+   the verdict.
 4. **Post-agent scripts are not taken from files the agent could edit.** pr-review-agent
    is checked out only once, in the `config` job, which runs no AI and no PR code. That
    job is also the only place the optional checkout token (`agent_repo_token_vault_secret`)

@@ -101,21 +101,25 @@ test('anti-injection neutralisation still holds inside the collapsed block', () 
 
 // The marker is machine-read: the usage report parses verdict, escalation_type,
 // confidence and shadow by name, and the review cap counts reviews per config.
-// `config=` is appended LAST so those parsers keep working.
+// `blockers=` follows `shadow=` and `config=` is appended LAST, so those
+// parsers keep working.
 test('the marker carries the config name as its last attribute', () => {
   const { marker } = compute(baseVerdict(), { CONFIG_NAME: 'operate-admin' });
   assert.strictEqual(
     marker,
-    '<!-- ai-review verdict=NEEDS_HUMAN escalation_type=POLICY confidence=0.90 shadow=true config=operate-admin -->\n',
+    '<!-- ai-review verdict=NEEDS_HUMAN escalation_type=POLICY confidence=0.90 shadow=true blockers=human:1,fixable:0 config=operate-admin -->\n',
   );
   // The pre-config attributes still parse with the regex an older consumer uses.
   const m = marker.match(/^<!-- ai-review verdict=(\S+) escalation_type=(\S+) confidence=(\S+) shadow=(\S+)(?: .*)? -->$/m);
   assert.deepStrictEqual(m.slice(1), ['NEEDS_HUMAN', 'POLICY', '0.90', 'true']);
+  // The review cap reads config= as the last attribute.
+  assert.match(marker, / config=operate-admin -->$/m);
+  assert.ok(marker.indexOf(' blockers=') < marker.indexOf(' config='), 'blockers= comes before config=');
 });
 
-test('without a config name the marker keeps its previous format', () => {
+test('without a config name the marker ends with the blockers counts', () => {
   const { marker } = compute(baseVerdict(), { CONFIG_NAME: '' });
-  assert.strictEqual(marker, '<!-- ai-review verdict=NEEDS_HUMAN escalation_type=POLICY confidence=0.90 shadow=true -->\n');
+  assert.strictEqual(marker, '<!-- ai-review verdict=NEEDS_HUMAN escalation_type=POLICY confidence=0.90 shadow=true blockers=human:1,fixable:0 -->\n');
 });
 
 test('a config name that is not a valid config name never reaches the marker', () => {
