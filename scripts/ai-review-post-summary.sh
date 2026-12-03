@@ -19,6 +19,8 @@
 # ("true"/"false") is optional; when not "true" a tip about the opt-in label
 # (OPT_IN_LABEL, default `ai-review`) is appended so authors who did not request one learn they can — and
 # that it works on a draft to pre-review it before requesting human review.
+# CONFIG_MODEL, AGENT_MODEL, AGENT_CLAUDE_CODE_VERSION and AGENT_COST_USD are
+# optional and passed on to ai-review-footer.sh.
 set -euo pipefail
 
 # Label names come from the central config (trusted); defaults match the
@@ -89,6 +91,11 @@ build_body() {
       echo "</details>"
     } >> body-final.md
   fi
+
+  # Trusted footer (model and estimated cost), before the marker. A footer
+  # problem must never stop the review from being posted.
+  bash "$(dirname "${BASH_SOURCE[0]}")/ai-review-footer.sh" >> body-final.md \
+    || echo "::warning::Could not add the model and cost footer."
 
   cat summary-marker.md >> body-final.md
 }

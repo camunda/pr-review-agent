@@ -336,6 +336,11 @@ jobs:
     outputs:
       session_captured: ${{ steps.session_check.outputs.captured }}
       reviewed: ${{ steps.reviewed.outputs.reviewed }}
+      # From the session transcript, for the footer of the review comment.
+      # Untrusted: `decide` validates them before use (ai-review-footer.sh).
+      agent_model: ${{ steps.run_info.outputs.model }}
+      agent_claude_code_version: ${{ steps.run_info.outputs.claude_code_version }}
+      agent_cost_usd: ${{ steps.run_info.outputs.cost_usd }}
     env:
       SHADOW_MODE: ${{ needs.config.outputs.shadow_mode }}
     steps:
@@ -511,6 +516,18 @@ jobs:
           name: pr-review-agent-bundle
           path: .trusted-agent
 
+      # Model, Claude Code version and estimated cost (list price) from the
+      # transcript, for the footer of the review comment. Never fails the job:
+      # a missing transcript or entry (for example after a timeout) gives
+      # empty values, and the footer leaves that part out.
+      - name: Read the model and cost from the session transcript
+        id: run_info
+        if: always()
+        continue-on-error: true
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: bash .trusted-agent/scripts/ai-review-run-info.sh
+
       # LLM dedup pass. Runs here, in the read-only job that holds the key, so
       # the AI stays out of the privileged job. Fail-open and continue-on-error:
       # a dedup problem never drops a finding and never fails the review.
@@ -659,6 +676,12 @@ jobs:
           OPT_IN_LABEL: ${{ needs.config.outputs.opt_in_label }}
           NEEDS_HUMAN_LABEL: ${{ needs.config.outputs.needs_human_label }}
           AI_REVIEW_LABEL_PRESENT: ${{ contains(github.event.pull_request.labels.*.name, needs.config.outputs.opt_in_label) }}
+          # Footer: the config model is trusted; the AGENT_* values come from
+          # the review job and are validated by ai-review-footer.sh.
+          CONFIG_MODEL: ${{ needs.config.outputs.model }}
+          AGENT_MODEL: ${{ needs.review.outputs.agent_model }}
+          AGENT_CLAUDE_CODE_VERSION: ${{ needs.review.outputs.agent_claude_code_version }}
+          AGENT_COST_USD: ${{ needs.review.outputs.agent_cost_usd }}
         run: bash .pr-review-agent/scripts/ai-review-post-summary.sh
 
       # Live mode only, explicit AUTO_APPROVE only, never on drafts (the script
@@ -668,6 +691,11 @@ jobs:
         env:
           # Approval is anchored to this commit and skipped if the PR moved on.
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # Footer, as in the post step above.
+          CONFIG_MODEL: ${{ needs.config.outputs.model }}
+          AGENT_MODEL: ${{ needs.review.outputs.agent_model }}
+          AGENT_CLAUDE_CODE_VERSION: ${{ needs.review.outputs.agent_claude_code_version }}
+          AGENT_COST_USD: ${{ needs.review.outputs.agent_cost_usd }}
         run: bash .pr-review-agent/scripts/ai-review-approve.sh
 
       # Only job with pull-requests: write, so the transcript-capture alert lives

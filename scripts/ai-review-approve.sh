@@ -8,6 +8,8 @@
 # Expects: PR, GITHUB_REPOSITORY and HEAD_SHA (the commit the agent reviewed)
 # env vars (and GH_REPO when run outside the reviewed repo), plus body.md, summary-marker.md, inline-fallback.md, and
 # optionally dropped-duplicates.md in the working directory.
+# CONFIG_MODEL, AGENT_MODEL, AGENT_CLAUDE_CODE_VERSION and AGENT_COST_USD are
+# optional and passed on to ai-review-footer.sh.
 set -euo pipefail
 
 : "${HEAD_SHA:?HEAD_SHA (the reviewed commit) is required}"
@@ -95,6 +97,11 @@ if [ -s dropped-duplicates.md ]; then
     echo "</details>"
   } >> body-final.md
 fi
+
+# Trusted footer (model and estimated cost), before the marker. A footer
+# problem must never stop the approval.
+bash "$(dirname "${BASH_SOURCE[0]}")/ai-review-footer.sh" >> body-final.md \
+  || echo "::warning::Could not add the model and cost footer."
 
 # Append the trusted calibration marker LAST (see the comment path).
 cat summary-marker.md >> body-final.md
