@@ -1,5 +1,31 @@
 # Changelog
 
+## [2.0.0](https://github.com/camunda/pr-review-agent/compare/v1.0.2...v2.0.0) (2026-12-03)
+
+
+### ⚠ BREAKING CHANGES
+
+* the `VAULT_ROLE_ID` and `VAULT_SECRET_ID` secrets are removed and `vault_auth_method` accepts only `jwt`. Callers stop passing the two AppRole secrets.
+* the `vault_auth_method` input now defaults to `jwt`. Callers that still log in with AppRole set `vault_auth_method: approle`.
+
+### Features
+
+* default vault_auth_method to jwt ([#38](https://github.com/camunda/pr-review-agent/issues/38)) ([8f1b046](https://github.com/camunda/pr-review-agent/commit/8f1b046a9733072751f9e6fc08d656e09e6e95d7))
+* remove the AppRole Vault login ([#43](https://github.com/camunda/pr-review-agent/issues/43)) ([faf0cde](https://github.com/camunda/pr-review-agent/commit/faf0cde534ad9dabc5230ca4efcdff0b9062244c))
+* show the review model and cost in the review comment ([#41](https://github.com/camunda/pr-review-agent/issues/41)) ([65c85f6](https://github.com/camunda/pr-review-agent/commit/65c85f6c4045ff4a53de3ddeffbd6d57da5b2a4a))
+
+
+### Bug Fixes
+
+* skip the review when a bot that is not in allowed_bots triggers the run ([#37](https://github.com/camunda/pr-review-agent/issues/37)) ([4caf7de](https://github.com/camunda/pr-review-agent/commit/4caf7de55bd31b4cc233f7702ee4a1e342752691))
+
+
+### Dependencies
+
+* update anthropics/claude-code-action action to v1.0.289 ([#33](https://github.com/camunda/pr-review-agent/issues/33)) ([75a31fb](https://github.com/camunda/pr-review-agent/commit/75a31fbc1dcc65558ac4376a354e9b3954bfddc4))
+* update anthropics/claude-code-action action to v1.0.290 ([#35](https://github.com/camunda/pr-review-agent/issues/35)) ([5f18f24](https://github.com/camunda/pr-review-agent/commit/5f18f24d68f10db918e957125c0720f4b655dfa6))
+* update dependency camunda/infra-global-github-actions/vault-wrapped-secrets to v1.0.2 ([#36](https://github.com/camunda/pr-review-agent/issues/36)) ([0856c66](https://github.com/camunda/pr-review-agent/commit/0856c661c9158c86b714fbe023329205eb79b70f))
+
 ## [1.0.2](https://github.com/camunda/pr-review-agent/compare/v1.0.1...v1.0.2) (2026-11-27)
 
 
