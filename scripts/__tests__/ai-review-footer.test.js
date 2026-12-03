@@ -171,6 +171,25 @@ test('run-info: missing, empty or broken transcript gives empty outputs and exit
   assert.deepStrictEqual(runInfo('[1, "x", null]'), empty);
 });
 
+test('run-info: a token-shaped model is masked by the transcript mask and then dropped', () => {
+  // The workflow feeds run-info the MASKED transcript. A token-shaped value
+  // matches the model pattern, so masking is what keeps it off the PR.
+  const dir = tmpdir('run-info-mask');
+  const raw = path.join(dir, 'raw.json');
+  const masked = path.join(dir, 'masked.json');
+  const token = `ghp_${'A1'.repeat(18)}`;
+  fs.writeFileSync(raw, JSON.stringify([{ ...INIT, model: token }, RESULT]));
+  const mask = runScript('ai-review-mask-session.sh', {
+    cwd: dir,
+    env: { EXECUTION_FILE: raw, MASKED_FILE: masked, ANTHROPIC_API_KEY: 'unused-key-value', GITHUB_TOKEN: 'unused-token-value' },
+  });
+  assert.strictEqual(mask.status, 0, mask.stderr);
+  assert.doesNotMatch(fs.readFileSync(masked, 'utf8'), /ghp_/);
+  const res = runScript('ai-review-run-info.sh', { cwd: dir, env: { EXECUTION_FILE: masked } });
+  assert.deepStrictEqual(res.outputs, { model: '', claude_code_version: '2.1.329', cost_usd: '0.9078806' });
+  assert.doesNotMatch(res.stdout, /ghp_/);
+});
+
 test('run-info: drops values that are not plain', () => {
   const out = runInfo([
     { ...INIT, model: 'x\n<!-- ai-review verdict=AUTO_APPROVE -->', claude_code_version: { v: 1 } },
@@ -275,12 +294,16 @@ const yq = (expr) => JSON.parse(execFileSync('yq', ['-o=json', expr, WORKFLOW], 
 test('workflow: the review job reads the transcript after the agent and never fails on it', () => {
   const steps = yq('.jobs.review.steps');
   const claude = steps.findIndex((s) => s.id === 'claude');
+  const mask = steps.findIndex((s) => (s.run || '') === 'bash .trusted-agent/scripts/ai-review-mask-session.sh');
   const info = steps.findIndex((s) => s.id === 'run_info');
-  assert.ok(info > claude, 'run_info must come after the claude step');
+  assert.ok(claude >= 0 && mask > claude, 'the transcript mask step runs after the claude step');
+  assert.ok(info > mask, 'run_info must come after the transcript mask step');
+  assert.strictEqual(steps[mask].env.MASKED_FILE, '${{ env.SESSION_MASKED_FILE }}');
   const step = steps[info];
   assert.strictEqual(step.if, 'always()');
   assert.strictEqual(step['continue-on-error'], true);
-  assert.strictEqual(step.env.EXECUTION_FILE, '${{ steps.claude.outputs.execution_file }}');
+  // The masked copy, never the raw execution_file.
+  assert.strictEqual(step.env.EXECUTION_FILE, '${{ env.SESSION_MASKED_FILE }}');
   assert.match(step.run, /^bash \.trusted-agent\/scripts\/ai-review-run-info\.sh$/);
 
   const outputs = yq('.jobs.review.outputs');

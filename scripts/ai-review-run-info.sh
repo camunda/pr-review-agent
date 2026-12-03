@@ -3,8 +3,9 @@
 # from the agent's session transcript, for the footer of the review comment
 # (ai-review-footer.sh).
 #
-# Input (env): EXECUTION_FILE, the claude-code-action `execution_file` output.
-# The file is a JSON array of transcript entries (a stream of JSON values is
+# Input (env): EXECUTION_FILE, the session transcript. The workflow passes the
+# MASKED copy (ai-review-mask-session.sh), so a token-shaped value is redacted
+# and then fails the patterns below. The file is a JSON array of transcript entries (a stream of JSON values is
 # accepted too). It reads:
 #   - `model` and `claude_code_version` from the first `system`/`init` entry
 #   - `total_cost_usd` from the last `result` entry

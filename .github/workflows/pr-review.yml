@@ -516,18 +516,6 @@ jobs:
           name: pr-review-agent-bundle
           path: .trusted-agent
 
-      # Model, Claude Code version and estimated cost (list price) from the
-      # transcript, for the footer of the review comment. Never fails the job:
-      # a missing transcript or entry (for example after a timeout) gives
-      # empty values, and the footer leaves that part out.
-      - name: Read the model and cost from the session transcript
-        id: run_info
-        if: always()
-        continue-on-error: true
-        env:
-          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
-        run: bash .trusted-agent/scripts/ai-review-run-info.sh
-
       # LLM dedup pass. Runs here, in the read-only job that holds the key, so
       # the AI stays out of the privileged job. Fail-open and continue-on-error:
       # a dedup problem never drops a finding and never fails the review.
@@ -581,6 +569,20 @@ jobs:
           ANTHROPIC_API_KEY: ${{ fromJSON(steps.unwrap.outputs.secrets || '{}').ANTHROPIC_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash .trusted-agent/scripts/ai-review-mask-session.sh
+
+      # Model, Claude Code version and estimated cost (list price), for the
+      # footer of the review comment. Reads the MASKED transcript, so the
+      # values leave this job masked like everything else (a redacted value
+      # fails the footer patterns and is dropped). Never fails the job: a
+      # missing transcript or entry (for example after a timeout, or when
+      # masking failed) gives empty values, and the footer leaves that part out.
+      - name: Read the model and cost from the session transcript
+        id: run_info
+        if: always()
+        continue-on-error: true
+        env:
+          EXECUTION_FILE: ${{ env.SESSION_MASKED_FILE }}
+        run: bash .trusted-agent/scripts/ai-review-run-info.sh
 
       - name: Upload review session transcript (masked)
         id: session_upload

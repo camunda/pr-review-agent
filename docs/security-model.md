@@ -50,7 +50,7 @@ flowchart LR
 5. **Agent text cannot ping or spoof.** `@` mentions in agent text are broken with a
    zero-width space. Counterfeit `<!--` calibration markers are neutralised. The
    trusted marker is always the last line. The footer line above it names the model
-   and the estimated cost. It uses values from the session transcript only if they
+   and the estimated cost. It uses values from the masked session transcript only if they
    match a strict pattern (model name, plain number), and drops them otherwise.
 6. **Forks, `pull_request_target` and drafts are not reviewed by default.** Fork PRs get
    no Vault secrets. `pull_request_target` is refused because the review job checks out
