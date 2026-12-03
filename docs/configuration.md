@@ -218,15 +218,10 @@ skills, because the workflow parses them.
 | `runs_on` | `ubuntu-slim` | Runner label. The runner needs `jq`, `yq` (v4), `perl`, `gh`, `git`, `curl` and `openssl`. On a public repository the review job always runs on `ubuntu-latest` (needed for the egress firewall). |
 | `egress_policy` | `block` | Public repositories only: `block` limits the review job to an allowlist of hosts, `audit` only logs. Use `audit` to find a missing host, then go back to `block`. See [security model](security-model.md). |
 | `agent_repo_token_vault_secret` | `""` | `"<vault path> <field>"` for a token that can read this repo. Use it when the caller's `GITHUB_TOKEN` cannot check out pr-review-agent (the usual case for an internal repo). Only the `config` job imports it; the agent job never sees it. Prefer a token scoped to `contents: read` on pr-review-agent. |
-| `vault_auth_method` | `jwt` | How the `config` job logs in to Vault: `jwt` (GitHub OIDC) or the deprecated `approle` (camunda/team-infrastructure#1076). |
+| `vault_auth_method` | `jwt` | How the `config` job logs in to Vault. Only `jwt` (GitHub OIDC) is supported. |
 
-Secrets: `VAULT_ADDR`, plus the secrets of the chosen method. Infrastructure sets both
-sets on repositories that are onboarded to Vault.
-
-| `vault_auth_method` | Secrets |
-| --- | --- |
-| `jwt` | `VAULT_JWT_PATH`, `VAULT_JWT_ROLE`, `VAULT_JWT_AUDIENCE` |
-| `approle` | `VAULT_ROLE_ID`, `VAULT_SECRET_ID` |
+Secrets: `VAULT_ADDR`, `VAULT_JWT_PATH`, `VAULT_JWT_ROLE` and `VAULT_JWT_AUDIENCE`.
+Infrastructure sets them on repositories that are onboarded to Vault.
 
 The Vault role must be able to read `vault.anthropic_api_key.path`, and its token must
 have Vault's `default` policy, which allows response wrapping. Only the `config` job
@@ -245,8 +240,7 @@ The calling job must grant `contents: read`, `pull-requests: write`, `checks: re
 `statuses: read`, and `id-token: write`. Each job in the called workflow uses only a
 subset of these (the config job reads `pull-requests` to count reviews for
 `triggers.max_auto_reviews`). Only the `config` job, which runs no AI, uses
-`id-token: write`. GitHub checks the permissions when the workflow starts, so AppRole
-callers must grant it too.
+`id-token: write`.
 Keep the calling check **non-required**. In live mode, the approval step waits for
 required checks, so it would wait for itself.
 
