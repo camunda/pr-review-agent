@@ -403,9 +403,11 @@ jq -n --slurpfile n inline-norm.json --arg head "${HEAD_SHA:-}" --argjson cap "$
 # Fallback budget is DERIVED from body.md's size so the summary comment (base +
 # folded fallback + marker) stays under GitHub's 65,536-char limit, which would
 # otherwise 422 the post and lose everything. Reserve covers the framing the
-# post step adds around the findings.
+# post step adds around the findings: the fallback and recap <details> blocks,
+# the label tip, the model and cost footer (ai-review-footer.sh, up to ~350
+# bytes) and the marker. Pinned by a test in ai-review-post-summary-as-review.
 COMMENT_LIMIT=65536
-FALLBACK_RESERVE=1500
+FALLBACK_RESERVE=2000
 # The dropped-duplicates recap (compact links, count-capped) is appended AFTER
 # the fallback in build_body on the SAME body, so — as on the combined path —
 # the fallback budget must leave room for it, or a saturated fallback plus the

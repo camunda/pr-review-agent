@@ -67,7 +67,7 @@ vault:
     field: ANTHROPIC_API_KEY           # default ANTHROPIC_API_KEY
 
 agent:
-  model: ""                            # optional; passed as `--model` to Claude Code
+  model: ""                            # optional; passed as `--model` to Claude Code. Empty: Claude Code's default. The review comment shows the model.
   dedup_model: claude-sonnet-5         # model for the duplicate-finding filter
   allowed_bots: []                     # bot logins allowed to trigger a review (never "*"); runs by other bots are skipped
   timeout_minutes: 15                  # 5-60, review job timeout
@@ -123,6 +123,28 @@ the `[bot]` suffix and ignore case: `claude` allows `claude[bot]`.
 - An Actions re-run keeps the original actor, so re-running a skipped run skips again.
   To review the latest commit, a human adds `triggers.opt_in_label` to the PR (removes
   and adds it again if it is already there).
+
+### Model and cost in the review comment
+
+When `agent.model` is empty, the workflow passes no `--model`, so Claude Code uses its
+built-in default. A new Claude Code or `claude-code-action` release can change that
+default. So every review comment and approval ends with one line that names the model
+and the estimated cost of the review, just above the hidden calibration marker:
+
+| `agent.model` | Footer line |
+| --- | --- |
+| set | ``Model: `<model>` (from config) · Cost: $0.91 (est., list price)`` |
+| set, but Claude Code reports another model | ``Model: `<model>` (from config), Claude Code 2.1.329 used `<used model>` · Cost: $0.91 (est., list price)`` |
+| not set | ``Model: not set in config, Claude Code 2.1.329 used `<used model>` · Cost: $0.91 (est., list price)`` |
+
+- The used model and the Claude Code version come from the `init` entry of the session
+  transcript. The cost is `total_cost_usd` from its `result` entry.
+- The cost is an estimate at public list prices, not the amount on your bill.
+- A part that is not available is left out, for example the cost when the transcript
+  has no `result` entry.
+- The values from the transcript are produced on the runner where the agent ran, so they
+  are untrusted ([security model](security-model.md)). The `decide` job drops a model
+  that does not match the `agent.model` pattern, and a cost that is not a plain number.
 
 ### Capping automatic reviews
 
