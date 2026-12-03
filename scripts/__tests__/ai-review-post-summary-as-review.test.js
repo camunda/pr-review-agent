@@ -34,7 +34,7 @@ const HEAD_SHA = 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef';
  *   GitHub accepts a review whose commit_id is any of these (marking it outdated
  *   if it is not the tip) and 422s one whose commit_id was force-pushed out.
  */
-function postReview({ failOnComments = false, labelPresent = true, emptyComments = false, failStatus = null, allowFailure = false, prShas = [HEAD_SHA] } = {}) {
+function postReview({ failOnComments = false, labelPresent = true, emptyComments = false, failStatus = null, allowFailure = false, prShas = [HEAD_SHA], env = {}, marker = null, droppedDuplicates = '' } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-review-post-'));
 
   // Artifacts produced upstream by ai-review-compute-verdict.sh.
@@ -44,8 +44,9 @@ function postReview({ failOnComments = false, labelPresent = true, emptyComments
   fs.writeFileSync(path.join(dir, 'body.md'), bodyMd);
   fs.writeFileSync(
     path.join(dir, 'summary-marker.md'),
-    '<!-- ai-review verdict=NEEDS_HUMAN escalation_type=POLICY confidence=0.90 shadow=true -->\n',
+    marker || '<!-- ai-review verdict=NEEDS_HUMAN escalation_type=POLICY confidence=0.90 shadow=true -->\n',
   );
+  if (droppedDuplicates) fs.writeFileSync(path.join(dir, 'dropped-duplicates.md'), droppedDuplicates);
   fs.writeFileSync(
     path.join(dir, 'review.json'),
     JSON.stringify(
@@ -111,6 +112,7 @@ exit 0
         SHADOW_MODE: 'true',
         VERDICT: 'NEEDS_HUMAN',
         AI_REVIEW_LABEL_PRESENT: labelPresent ? 'true' : 'false',
+        ...env,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -260,9 +262,27 @@ test('a run with no inline findings posts a single body-only COMMENT review', ()
 // summary and the findings). This pins the constant: if someone appends a new
 // block to build_body without growing the reserve, this test fails.
 test('the body-only fallback framing stays within FALLBACK_RESERVE', () => {
-  // Label absent => the tip block is included, i.e. the maximal framing case.
-  const { payloads, inputs } = postReview({ failOnComments: true, labelPresent: false });
+  // The maximal framing case: label absent (the tip block is included) with
+  // the longest valid label, the longest valid config name in the marker, the
+  // duplicate recap block, and the model and cost footer with the longest
+  // values ai-review-footer.sh accepts. The recap's own content is budgeted
+  // separately by compute-verdict, so it is subtracted below like the findings.
+  const droppedDuplicates = '- 🔧 [earlier comment](https://example.invalid)\n';
+  const { payloads, inputs } = postReview({
+    failOnComments: true,
+    labelPresent: false,
+    droppedDuplicates,
+    marker: `<!-- ai-review verdict=NEEDS_HUMAN escalation_type=POLICY confidence=0.90 shadow=false config=${'c'.repeat(64)} -->\n`,
+    env: {
+      OPT_IN_LABEL: 'l'.repeat(50),
+      CONFIG_MODEL: 'm'.repeat(100),
+      AGENT_MODEL: 'n'.repeat(100),
+      AGENT_CLAUDE_CODE_VERSION: '9'.repeat(40),
+      AGENT_COST_USD: '999999.999999999999',
+    },
+  });
   const fallbackBody = payloads[1].body;
+  assert.match(fallbackBody, /Claude Code 9{40} used `n{100}` · Cost: \$1000000\.00/, 'the maximal footer is present');
 
   const verdictSrc = fs.readFileSync(path.join(SCRIPTS, 'ai-review-compute-verdict.sh'), 'utf8');
   const reserve = Number(/FALLBACK_RESERVE=(\d+)/.exec(verdictSrc)[1]);
@@ -273,7 +293,8 @@ test('the body-only fallback framing stays within FALLBACK_RESERVE', () => {
   const framing =
     Buffer.byteLength(fallbackBody) -
     Buffer.byteLength(inputs.bodyMd) -
-    Buffer.byteLength(inputs.inlineFallback);
+    Buffer.byteLength(inputs.inlineFallback) -
+    Buffer.byteLength(droppedDuplicates);
   assert.ok(
     framing <= reserve,
     `fallback framing is ${framing} bytes but FALLBACK_RESERVE is only ${reserve}; grow the reserve or shrink the framing`,
