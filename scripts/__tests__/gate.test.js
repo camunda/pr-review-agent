@@ -34,7 +34,7 @@ function gate(files, { ghFails = false, config = CONFIG_FILE } = {}) {
 }
 
 test('no matching path -> no escalation', () => {
-  assert.deepStrictEqual(gate(['src/app.js', 'README.md']), { escalate: 'false', reason: '', match: '' });
+  assert.deepStrictEqual(gate(['src/app.js', 'README.md']), { escalate: 'false', reason: '', match: '', matches: '[]' });
 });
 
 test('`*` matches across directories', () => {
@@ -85,4 +85,51 @@ test('an unreadable diff fails closed (escalates)', () => {
 test('an unreadable config fails closed (escalates)', () => {
   const out = gate(['src/a.js'], { config: '/nonexistent.json' });
   assert.strictEqual(out.escalate, 'true');
+});
+
+test('every matched rule is listed, in config order, with its files', () => {
+  const out = gate([
+    'src/a.js',
+    'restapi/modeler/auth/Login.java',
+    'restapi/db/V1__init.sql',
+    'restapi/db/V2__more.sql',
+    'AGENTS.md',
+  ]);
+  // escalate/reason/match keep naming the first match only.
+  assert.strictEqual(out.escalate, 'true');
+  assert.strictEqual(out.reason, 'security-sensitive');
+  assert.strictEqual(out.match, 'restapi/modeler/auth/Login.java');
+  assert.deepStrictEqual(JSON.parse(out.matches), [
+    { reason: 'db migration', files: ['restapi/db/V1__init.sql', 'restapi/db/V2__more.sql'], more: 0 },
+    { reason: 'security-sensitive', files: ['restapi/modeler/auth/Login.java'], more: 0 },
+    { reason: 'repo config', files: ['AGENTS.md'], more: 0 },
+  ]);
+});
+
+test('each rule lists at most 5 files and counts the rest', () => {
+  const files = Array.from({ length: 8 }, (_, i) => `restapi/db/V${i}.sql`);
+  const [m] = JSON.parse(gate(files).matches);
+  assert.strictEqual(m.reason, 'db migration');
+  assert.deepStrictEqual(m.files, files.slice(0, 5));
+  assert.strictEqual(m.more, 3);
+});
+
+test('a renamed file is listed once per rule, under its old path', () => {
+  const out = gate([['archive/SKILL.md', '.agents/skills/review/SKILL.md']]);
+  assert.deepStrictEqual(JSON.parse(out.matches), [
+    { reason: 'review policy change', files: ['.agents/skills/review/SKILL.md'], more: 0 },
+  ]);
+});
+
+test('matches stays one line when a filename is hostile', () => {
+  const out = gate(['restapi/db/a"b\\\\c.sql']);
+  const [m] = JSON.parse(out.matches);
+  assert.strictEqual(m.files.length, 1);
+  assert.ok(m.files[0].startsWith('restapi/db/a"b'));
+});
+
+test('a gate error lists itself as the only rule', () => {
+  assert.deepStrictEqual(JSON.parse(gate([], { ghFails: true }).matches), [
+    { reason: 'gate error', files: [], more: 0 },
+  ]);
 });
