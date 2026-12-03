@@ -39,7 +39,7 @@ jobs:
       checks: read
       statuses: read
       # Vault login. Only the config job (no AI) uses it; the agent's job does
-      # not get it. Needed with AppRole too.
+      # not get it.
       id-token: write
     uses: camunda/pr-review-agent/.github/workflows/pr-review.yml@<commit-sha> # vX.Y.Z
     with:
@@ -53,6 +53,3 @@ jobs:
       VAULT_JWT_PATH: ${{ secrets.VAULT_JWT_PATH }}
       VAULT_JWT_ROLE: ${{ secrets.VAULT_JWT_ROLE }}
       VAULT_JWT_AUDIENCE: ${{ secrets.VAULT_JWT_AUDIENCE }}
-      # With vault_auth_method: approle, pass these instead:
-      # VAULT_ROLE_ID: ${{ secrets.VAULT_ROLE_ID }}
-      # VAULT_SECRET_ID: ${{ secrets.VAULT_SECRET_ID }}

@@ -61,13 +61,12 @@ flowchart LR
    anchors the approval to that commit (`commit_id`). Runs for the same PR also cancel
    each other (workflow-level `concurrency`). An approval from `github-actions[bot]` does not
    count toward required-reviewer branch protection.
-8. **The agent's job cannot reach Vault.** Only the `config` job logs in to Vault (AppRole
-   or JWT), and only it has `id-token: write`. A team's Vault role can usually read far
+8. **The agent's job cannot reach Vault.** Only the `config` job logs in to Vault (JWT),
+   and only it has `id-token: write`. A team's Vault role can usually read far
    more than the Anthropic key. So `config` wraps only the key in a single-use Vault
    response-wrapping token with a TTL of 5 minutes. This follows Infrastructure's
    [Vault secrets in agentic workflows](https://docs.int.camunda.com/docs/vault/vault-secrets-in-agentic-workflows)
-   policy and uses its shared `vault-wrapped-secrets` action (`wrap` for JWT,
-   `vault-wrap-key.sh` for AppRole until AppRole is turned off). The `review` job
+   policy and uses its shared `vault-wrapped-secrets` action (`wrap`). The `review` job
    unwraps it at the start, before any checkout and before the agent starts (`vault-wrapped-secrets/unwrap`,
    which also rejects a token not created by `sys/wrapping/wrap`). After that, the job holds
    no Vault credential: the wrapping token is used up, and without `id-token` no step
