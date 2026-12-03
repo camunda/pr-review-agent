@@ -31,7 +31,8 @@ agent_model="${AGENT_MODEL:-}"
 version="${AGENT_CLAUDE_CODE_VERSION:-}"
 [[ "$version" =~ ^[0-9A-Za-z.+-]{1,40}$ ]] || version=""
 cost="${AGENT_COST_USD:-}"
-[[ "$cost" =~ ^[0-9]{1,6}(\.[0-9]{1,12})?$ ]] || cost=""
+# Up to 20 decimals: a float such as 0.18508780000000002 has 17.
+[[ "$cost" =~ ^[0-9]{1,6}(\.[0-9]{1,20})?$ ]] || cost=""
 
 used=""
 if [ -n "$agent_model" ]; then

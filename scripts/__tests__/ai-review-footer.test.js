@@ -107,7 +107,12 @@ for (const [name, value] of [
   });
 }
 
-for (const value of ['1e3', '-1', '0.91 <b>', '0.91\n<!-- x -->', '$1', '1.', '.5', 'NaN', '1234567']) {
+test('footer: accepts up to 20 decimals', () => {
+  assert.match(footerLine({ AGENT_COST_USD: '0.18508780000000002' }), / · Cost: \$0\.19 /);
+  assert.match(footerLine({ AGENT_COST_USD: `0.${'1'.repeat(20)}` }), / · Cost: \$0\.11 /);
+});
+
+for (const value of ['1e3', '-1', '0.91 <b>', '0.91\n<!-- x -->', '$1', '1.', '.5', 'NaN', '1234567', `0.${'1'.repeat(21)}`]) {
   test(`footer: drops an invalid cost (${JSON.stringify(value)})`, () => {
     assert.strictEqual(footerLine({ AGENT_COST_USD: value }), 'Model: not set in config');
   });
@@ -157,6 +162,13 @@ test('run-info: reads model, version and cost from a JSON array transcript', () 
 test('run-info: reads a JSON-lines transcript too', () => {
   const out = runInfo(`${JSON.stringify(INIT)}\n${JSON.stringify(RESULT)}\n`);
   assert.deepStrictEqual(out, { model: 'claude-opus-5-5', claude_code_version: '2.1.329', cost_usd: '0.9078806' });
+});
+
+test('run-info: keeps a cost with full float precision (17 decimals)', () => {
+  // A real total_cost_usd from an end-to-end run.
+  const out = runInfo([INIT, { type: 'result', total_cost_usd: 0.18508780000000002 }]);
+  assert.match(out.cost_usd, /^0\.18508780000000\d*$/);
+  assert.match(footerLine({ AGENT_COST_USD: out.cost_usd }), / · Cost: \$0\.19 \(est\., list price\)$/);
 });
 
 test('run-info: uses the first init entry and the last result entry', () => {

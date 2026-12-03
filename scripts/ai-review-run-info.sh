@@ -53,7 +53,8 @@ fi
 # Same patterns as ai-review-footer.sh (which checks the values again).
 [[ "$model" =~ ^[A-Za-z0-9._:-]{1,100}$ ]] || model=""
 [[ "$version" =~ ^[0-9A-Za-z.+-]{1,40}$ ]] || version=""
-[[ "$cost" =~ ^[0-9]{1,6}(\.[0-9]{1,12})?$ ]] || cost=""
+# Up to 20 decimals: a float such as 0.18508780000000002 has 17.
+[[ "$cost" =~ ^[0-9]{1,6}(\.[0-9]{1,20})?$ ]] || cost=""
 
 echo "Session transcript: model='${model}' claude_code_version='${version}' cost_usd='${cost}'"
 if [ -n "${GITHUB_OUTPUT:-}" ]; then
