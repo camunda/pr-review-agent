@@ -139,6 +139,16 @@ function runInfo(content) {
   return res.outputs;
 }
 
+/** Like runInfo, with extra env; returns { outputs, stdout, dir }. */
+function runInfoEnv(entries, env) {
+  const dir = tmpdir('run-info-env');
+  const file = path.join(dir, 'execution.json');
+  fs.writeFileSync(file, JSON.stringify(entries));
+  const res = runScript('ai-review-run-info.sh', { cwd: dir, env: { EXECUTION_FILE: file, ...env } });
+  assert.strictEqual(res.status, 0, res.stderr);
+  return { outputs: res.outputs, stdout: res.stdout, dir };
+}
+
 test('run-info: reads model, version and cost from a JSON array transcript', () => {
   const out = runInfo([INIT, { type: 'assistant', message: {} }, RESULT]);
   assert.deepStrictEqual(out, { model: 'claude-opus-5-5', claude_code_version: '2.1.329', cost_usd: '0.9078806' });
@@ -188,6 +198,36 @@ test('run-info: a token-shaped model is masked by the transcript mask and then d
   const res = runScript('ai-review-run-info.sh', { cwd: dir, env: { EXECUTION_FILE: masked } });
   assert.deepStrictEqual(res.outputs, { model: '', claude_code_version: '2.1.329', cost_usd: '0.9078806' });
   assert.doesNotMatch(res.stdout, /ghp_/);
+});
+
+test('run-info: a \\u-escaped token that survives the transcript mask is masked after decoding', () => {
+  // The transcript mask is plain text, so `ghp_…` gets through it, and jq
+  // decodes it to `ghp_…`. run-info must mask the decoded values itself.
+  const dir = tmpdir('run-info-escaped');
+  const raw = path.join(dir, 'raw.json');
+  const masked = path.join(dir, 'masked.json');
+  const tail = 'A1'.repeat(18);
+  const init = JSON.stringify({ ...INIT, model: 'PLACEHOLDER' }).replace('PLACEHOLDER', `\\u0067hp_${tail}`);
+  fs.writeFileSync(raw, `[${init},${JSON.stringify(RESULT)}]`);
+  const mask = runScript('ai-review-mask-session.sh', { cwd: dir, env: { EXECUTION_FILE: raw, MASKED_FILE: masked } });
+  assert.strictEqual(mask.status, 0, mask.stderr);
+  assert.match(fs.readFileSync(masked, 'utf8'), /\\u0067hp_/, 'precondition: the plain-text mask lets it through');
+  const res = runScript('ai-review-run-info.sh', { cwd: dir, env: { EXECUTION_FILE: masked } });
+  assert.strictEqual(res.status, 0, res.stderr);
+  assert.deepStrictEqual(res.outputs, { model: '', claude_code_version: '2.1.329', cost_usd: '0.9078806' });
+  assert.doesNotMatch(res.stdout + res.stderr, new RegExp(tail));
+});
+
+test('run-info: a literal secret value from the environment is masked', () => {
+  const key = 'plain-key-value-1234';
+  const out = runInfoEnv([{ ...INIT, model: key }, RESULT], { ANTHROPIC_API_KEY: key });
+  assert.strictEqual(out.outputs.model, '');
+  assert.doesNotMatch(out.stdout, new RegExp(key));
+});
+
+test('run-info: leaves no temp file behind', () => {
+  const { dir } = runInfoEnv([INIT, RESULT], {});
+  assert.deepStrictEqual(fs.readdirSync(dir).filter((f) => f.startsWith('ai-review-run-info.')), []);
 });
 
 test('run-info: drops values that are not plain', () => {
@@ -304,6 +344,9 @@ test('workflow: the review job reads the transcript after the agent and never fa
   assert.strictEqual(step['continue-on-error'], true);
   // The masked copy, never the raw execution_file.
   assert.strictEqual(step.env.EXECUTION_FILE, '${{ env.SESSION_MASKED_FILE }}');
+  // The literal secret values for masking the decoded values, as the mask step gets them.
+  assert.strictEqual(step.env.ANTHROPIC_API_KEY, steps[mask].env.ANTHROPIC_API_KEY);
+  assert.strictEqual(step.env.GITHUB_TOKEN, steps[mask].env.GITHUB_TOKEN);
   assert.match(step.run, /^bash \.trusted-agent\/scripts\/ai-review-run-info\.sh$/);
 
   const outputs = yq('.jobs.review.outputs');

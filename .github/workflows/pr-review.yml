@@ -571,17 +571,21 @@ jobs:
         run: bash .trusted-agent/scripts/ai-review-mask-session.sh
 
       # Model, Claude Code version and estimated cost (list price), for the
-      # footer of the review comment. Reads the MASKED transcript, so the
-      # values leave this job masked like everything else (a redacted value
-      # fails the footer patterns and is dropped). Never fails the job: a
-      # missing transcript or entry (for example after a timeout, or when
-      # masking failed) gives empty values, and the footer leaves that part out.
+      # footer of the review comment. Reads the MASKED transcript and masks
+      # the decoded values again (a `\uXXXX`-escaped secret gets through the
+      # plain-text transcript mask), so a redacted value fails the footer
+      # patterns and is dropped. Never fails the job: a missing transcript or
+      # entry (for example after a timeout, or when masking failed) gives
+      # empty values, and the footer leaves that part out.
       - name: Read the model and cost from the session transcript
         id: run_info
         if: always()
         continue-on-error: true
         env:
           EXECUTION_FILE: ${{ env.SESSION_MASKED_FILE }}
+          # Passed via env (read from %ENV), never on argv.
+          ANTHROPIC_API_KEY: ${{ fromJSON(steps.unwrap.outputs.secrets || '{}').ANTHROPIC_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash .trusted-agent/scripts/ai-review-run-info.sh
 
       - name: Upload review session transcript (masked)
