@@ -34,11 +34,11 @@ const HEAD_SHA = 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef';
  *   GitHub accepts a review whose commit_id is any of these (marking it outdated
  *   if it is not the tip) and 422s one whose commit_id was force-pushed out.
  */
-function postReview({ failOnComments = false, labelPresent = true, emptyComments = false, failStatus = null, allowFailure = false, prShas = [HEAD_SHA], env = {}, marker = null, droppedDuplicates = '' } = {}) {
+function postReview({ failOnComments = false, labelPresent = true, emptyComments = false, failStatus = null, allowFailure = false, prShas = [HEAD_SHA], env = {}, marker = null, droppedDuplicates = '', body = null } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-review-post-'));
 
   // Artifacts produced upstream by ai-review-compute-verdict.sh.
-  const bodyMd =
+  const bodyMd = body ||
     '<details>\n<summary>🤖 AI review - NEEDS_HUMAN — confidence 0.90 (click to expand)</summary>\n\ndetail\n\n</details>\n';
   const inlineFallback = '- `a.js:1` - a folded finding\n';
   fs.writeFileSync(path.join(dir, 'body.md'), bodyMd);
@@ -300,4 +300,20 @@ test('the body-only fallback framing stays within FALLBACK_RESERVE', () => {
     `fallback framing is ${framing} bytes but FALLBACK_RESERVE is only ${reserve}; grow the reserve or shrink the framing`,
   );
   assert.ok(Buffer.byteLength(fallbackBody) <= limit, 'the fallback body stays under the API comment limit');
+});
+
+test('the body-only retry still carries the checklist of blockers above the details', () => {
+  // A body.md as ai-review-compute-verdict.sh writes it: headline and checklist
+  // first, then the collapsed details.
+  const checklist =
+    '🤖 **This PR needs a human approval.** Auto-approval is not possible because of: db migration (\`restapi/db/V1.sql\`).\n\n' +
+    '**Before the review:**\n\n- [ ] ❓ \`src/Cache.java:42\`: May users wait?\n\nCI status is not checked by this review.\n\n';
+  const body = `${checklist}<details>\n<summary>🤖 AI review - NEEDS_HUMAN — confidence 0.90 (click to expand)</summary>\n\ndetail\n\n</details>\n`;
+  const { payloads } = postReview({ failOnComments: true, body });
+  assert.strictEqual(payloads.length, 2);
+  const fallback = payloads[1];
+  assert.ok(fallback.body.startsWith(checklist), 'the retry body starts with the checklist');
+  assert.ok(fallback.body.indexOf('**Before the review:**') < fallback.body.indexOf('<details>'));
+  assert.ok(fallback.body.includes('a folded finding'), 'the folded findings are still added');
+  assert.match(lastLine(fallback.body), /^<!-- ai-review verdict=.* -->$/, 'marker stays last');
 });

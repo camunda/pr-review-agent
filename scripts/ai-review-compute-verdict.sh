@@ -15,10 +15,15 @@
 #
 # Requires: ai-review/verdict.json (downloaded agent artifact);
 # GATE_ESCALATE / GATE_REASON / GATE_MATCH (from the gate step);
-# SHADOW_MODE (job env). Optional: RUBRIC_REF (trusted footer text naming the
+# SHADOW_MODE (job env). Optional: GATE_MATCHES (every matched gate rule, JSON,
+# from the gate step); RUBRIC_FILE (the rubric the agent was given, used only
+# to group the checklist items); RUBRIC_REF (trusted footer text naming the
 # rubric, from the central config); CONFIG_NAME (the team config's name, written
 # to the marker as `config=NAME` so each config can count its own reviews).
 # Writes verdict/escalation_type to $GITHUB_OUTPUT.
+#
+# The checklist of blockers above the collapsed details is display only. It is
+# built after the verdict is final and never changes it.
 set -euo pipefail
 
 verdict=$(jq -r '.verdict // ""' ai-review/verdict.json)
@@ -98,12 +103,12 @@ fi
 # Deterministic gate can only escalate, never approve. It is a POLICY escalation
 # (changed-file path rule); a pre-existing FINDINGS objection becomes BOTH.
 gate_note=""
+gate_matches='[]'
 if [ "$GATE_ESCALATE" = "true" ]; then
   # GATE_MATCH is an attacker-controlled filename, so @-/<!-- neutralise it;
   # GATE_REASON is a trusted fixed label from the gate script, used raw.
   gmatch=${GATE_MATCH//@/@$zwsp}
   gmatch=${gmatch//<!--/<!-$zwsp-}
-  gate_path="gate: ${GATE_REASON} (${gmatch})"
   if [ "$verdict" = "AUTO_APPROVE" ]; then
     gate_note="> ⚠️ Overridden to NEEDS_HUMAN by the deterministic gate: ${GATE_REASON} (\`${gmatch}\`)."
   fi
@@ -112,11 +117,30 @@ if [ "$GATE_ESCALATE" = "true" ]; then
     FINDINGS|BOTH) esc="BOTH";;
     *)             esc="POLICY";;
   esac
-  # the needle is quoted so a glob metachar in the filename compares literally.
-  gate_needle=";${gate_path};"
-  if [[ ";${escalation_paths};" != *"$gate_needle"* ]]; then
-    escalation_paths="${escalation_paths:+${escalation_paths};}${gate_path}"
+  # Every matched rule (GATE_MATCHES). Without a valid list, fall back to the
+  # first match only, as before.
+  gate_matches=$(printf '%s' "${GATE_MATCHES:-}" | jq -c '
+    if type == "array" then . else [] end
+    | map(select(type == "object" and (.reason | type) == "string")
+          | { reason: .reason,
+              files: ((if (.files | type) == "array" then .files else [] end) | map(select(type == "string"))),
+              more: (if (.more | type) == "number" then (.more | floor) else 0 end) })
+  ' 2>/dev/null) || gate_matches='[]'
+  if [ -z "$gate_matches" ] || [ "$gate_matches" = "[]" ]; then
+    gate_matches=$(jq -cn --arg r "$GATE_REASON" --arg m "$GATE_MATCH" \
+      '[{reason: $r, files: (if $m == "" then [] else [$m] end), more: 0}]')
   fi
+  # One escalation path per matched rule. With one file this is the previous
+  # format: "gate: <reason> (<file>)".
+  while IFS= read -r gate_path; do
+    gate_path=${gate_path//@/@$zwsp}
+    gate_path=${gate_path//<!--/<!-$zwsp-}
+    # the needle is quoted so a glob metachar in the filename compares literally.
+    gate_needle=";${gate_path};"
+    if [[ ";${escalation_paths};" != *"$gate_needle"* ]]; then
+      escalation_paths="${escalation_paths:+${escalation_paths};}${gate_path}"
+    fi
+  done < <(jq -r '.[] | "gate: \(.reason) (\(.files | join(", "))\(if .more > 0 then ", and \(.more) more" else "" end))" | gsub("[\r\n]"; "")' <<<"$gate_matches")
 fi
 [ "$verdict" = "AUTO_APPROVE" ] && esc="NONE"
 [ "$verdict" = "AUTO_APPROVE" ] && escalation_paths=""
@@ -225,6 +249,9 @@ praise_sel='(lead == "👍" or lead == ":+1:")'
 jq "$lead_code map(select($praise_sel | not))" inline-norm.json > inline-nonpraise.json
 jq -r "$lead_code .[] | select($praise_sel) | \"ai-review: dropped praise-only (👍) inline finding at \(.path|@json):\(.line)\"" inline-norm.json
 mv inline-nonpraise.json inline-norm.json
+# The checklist lists every open ❌/❓ finding, including one that the dedup
+# pass below drops because it was raised in an earlier round: it is still open.
+cp inline-norm.json inline-open.json
 
 # --- LLM FILTER PASS: drop already-raised duplicates -------------------------
 # ai-review/dedup.json (from the review job) flags which new findings duplicate
@@ -324,7 +351,185 @@ case "$esc" in
   *)        esc_label="";;
 esac
 
+# --- CHECKLIST OF BLOCKERS (display only) -------------------------------------
+# Shown above the collapsed details. Each item is in one of two groups, and the
+# SOURCE of the item decides the group, never the agent:
+#   gate path rule                               -> human
+#   rubric heading under "## Escalate to human"  -> human
+#   rubric heading under "## Auto-approve criteria" -> fixable
+#   open ❌/❓ inline finding                      -> fixable
+#   confidence below 0.85, with an action        -> fixable (else human)
+#   unknown kind, or a heading not in the rubric -> human
+# Section headings match by their start, so "## Escalate to human (never
+# auto-approve)" counts. The rubric is RUBRIC_FILE: without it, every rubric
+# item is human. A wrong group gives wrong text, never a wrong verdict.
+FIXABLE_SHOWN_CAP=10
+rubric_headings='[]'
+if [ -n "${RUBRIC_FILE:-}" ] && [ -f "$RUBRIC_FILE" ]; then
+  # One "<section>\t<heading text>" line per heading outside code fences.
+  # <section> is the group of the "##" section the heading is in.
+  rubric_headings=$(awk '
+    function classify(t) {
+      t = tolower(t)
+      if (index(t, "escalate to human") == 1) return "human"
+      if (index(t, "auto-approve criteria") == 1) return "fixable"
+      return "other"
+    }
+    /^ ? ? ?(```|~~~)/ { fence = !fence; next }
+    fence { next }
+    /^#+[ \t]/ {
+      match($0, /^#+/); lvl = RLENGTH
+      t = substr($0, lvl + 1)
+      sub(/[ \t#]+$/, "", t); sub(/^[ \t]+/, "", t)
+      if (lvl == 1) sec = "other"
+      if (lvl == 2) sec = classify(t)
+      print sec "\t" t
+    }
+  ' "$RUBRIC_FILE" | jq -Rnc '[inputs | split("\t") | {s: .[0], h: (.[1:] | join("\t"))}]') \
+    || rubric_headings='[]'
+fi
+
+conf_override=false
+[ -n "$conf_note" ] && conf_override=true
+
+# shellcheck disable=SC2016  # $-names below are jq variables.
+if jq -c \
+  --arg final "$verdict" \
+  --argjson conf "$confidence" \
+  --argjson conf_override "$conf_override" \
+  --arg shadow "${SHADOW_MODE:-false}" \
+  --argjson gate "$gate_matches" \
+  --argjson headings "$rubric_headings" \
+  --argjson cap "$FIXABLE_SHOWN_CAP" \
+  --slurpfile findings inline-open.json '
+  def s: if type == "string" then . else "" end;
+  def one_line: gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "");
+  def cut($n): if length > $n then .[0:$n] + "…" else . end;
+  def esc: gsub("@"; "@​") | gsub("<!--"; "<!-​-");
+  def norm: ascii_downcase | one_line;
+  def ordered_unique: reduce .[] as $x ([]; if any(.[]; . == $x) then . else . + [$x] end);
+  def code: "`" + (gsub("`"; "") | esc) + "`";
+  def filelist($files; $more):
+    if ($files | length) == 0 then ""
+    else " (" + ($files | map(code) | join(", "))
+         + (if $more > 0 then ", and \($more) more" else "" end) + ")" end;
+  def section($rule):
+    ($rule | norm) as $r
+    | [$headings[] | select((.h | norm) == $r) | .s] as $m
+    | if ($m | length) > 0 and all($m[]; . == "fixable") then "fixable" else "human" end;
+  def sentence_end: if test("[.?!]$") then . else . + "." end;
+  def lead: (.body | capture("^[^A-Za-z0-9]*?(?<c>👍|:\\+1:|❌|:x:|❓|:question:|🔧|:wrench:|💭|🙃)").c) // "";
+
+  ($final == "NEEDS_HUMAN") as $nh
+  | ($conf < 0.85) as $low
+
+  # Structured blockers from the agent, normalised and bounded.
+  | ((if (.blockers | type) == "array" then .blockers else [] end)
+     | map(select(type == "object")
+           | { kind: (.kind | s | one_line | ascii_downcase),
+               rule: (.rule | s | one_line | sub("^#+ *"; "") | cut(200)),
+               files: ((if (.files | type) == "array" then .files else [] end)
+                       | map(select(type == "string") | one_line | select(length > 0) | cut(200))
+                       | ordered_unique),
+               action: (.action | s | one_line | cut(300)) }
+           | select(.kind != "" and (.rule != "" or .action != "")))
+     | .[0:50]) as $blockers
+
+  | ($blockers
+     | map(. + { group: (
+         if .kind == "rubric" then (if .rule == "" then "human" else section(.rule) end)
+         elif .kind == "confidence" then (if $low and .action != "" then "fixable" else "human" end)
+         else "human" end) })) as $grouped
+
+  | ($gate | map((.reason | esc) + filelist(.files; .more))) as $gate_items
+
+  | ($grouped | map(select(.group == "human")
+       | (if .kind == "confidence" then "Confidence below the 0.85 approval threshold"
+          elif .rule != "" then .rule else .action end | esc)
+         + filelist(.files[0:5]; (.files | length) - 5))) as $agent_human
+
+  | ($grouped | map(select(.group == "fixable")
+       | (if .action != "" then (.action | sub("[.]$"; ""))
+          else "Meet the rubric criterion “" + .rule + "”" end | esc)
+         + (if .kind == "confidence" then " (confidence below 0.85)"
+            elif .rule != "" then " (" + (.rule | esc) + ")" else "" end)
+         | sentence_end)) as $agent_fixable
+
+  | (if $conf_override and ([$blockers[] | select(.kind == "confidence")] | length) == 0
+     then ["Confidence below the 0.85 approval threshold"] else [] end) as $conf_items
+
+  # Open ❌/❓ findings: emoji, file:line and the first sentence. ❌ first.
+  | ($findings[0]
+     | map((lead) as $c
+           | select($c == "❌" or $c == ":x:" or $c == "❓" or $c == ":question:")
+           | (if $c == ":x:" then "❌" elif $c == ":question:" then "❓" else $c end) as $e
+           | (.body
+              | sub("^[^A-Za-z0-9`]*?(❌|:x:|❓|:question:)(\\*\\*|__)?\\s*"; "")
+              | split("\n") | map(select(test("\\S"))) | (.[0] // "") | one_line
+              | ((capture("^(?<s>.*?[.?!])(\\s|$)") | .s) // .)
+              | cut(200) | esc) as $sent
+           | { rank: (if $e == "❌" then 0 else 1 end),
+               text: ($e + " " + ("\(.path):\(.line)" | code) + (if $sent == "" then "" else ": " + $sent end)) })
+     | sort_by(.rank) | map(.text)) as $finding_items
+
+  # Fallback: the agent says NEEDS_HUMAN but named no structured blocker.
+  # Use its escalation_paths, all as human items.
+  | ((if (.escalation_paths | type) == "array" then .escalation_paths else [] end)
+     | map(select(type == "string") | one_line | select(length > 0) | cut(200) | esc)
+     | .[0:20]) as $paths
+  | ($nh and ($blockers | length) == 0
+     and (($paths | length) > 0
+          or ($gate_items + $conf_items + $finding_items | length) == 0)) as $fallback
+
+  | (if $nh then
+       $gate_items + $agent_human + $conf_items + (if $fallback then $paths else [] end)
+     else [] end) as $h0
+  | (if $nh then $agent_fixable + $finding_items else [] end) as $fixable
+  | (if $nh and ($h0 | length) == 0 and ($fixable | length) == 0
+     then ["a reason that the review did not name (see the details below)"]
+     else $h0 end) as $human
+
+  | ($fixable[0:$cap] | map("- [ ] " + .)
+     + (if ($fixable | length) > $cap
+        then ["- …and \(($fixable | length) - $cap) more in the comments below."]
+        else [] end)) as $checklist
+
+  | { human: ($human | length),
+      fixable: ($fixable | length),
+      md: ((
+        if $nh | not then ["🤖 **No blockers found.**"]
+        elif ($human | length) > 0 then
+          (if ($human | length) == 1
+           then ["🤖 **This PR needs a human approval.** Auto-approval is not possible because of: " + ($human[0] | sentence_end)]
+           else ["🤖 **This PR needs a human approval.** Auto-approval is not possible because of:", ""]
+                + ($human | map("- " + .)) end)
+          + (if ($fixable | length) > 0 then ["", "**Before the review:**", ""] + $checklist else [] end)
+        else
+          ["🤖 **No rule blocks auto-approval.** Fix these items. The next review can then approve.", ""]
+          + $checklist
+        end)
+        + (if $fallback then ["", "_The reviewer did not list the blockers in detail._"] else [] end)
+        + (if $shadow == "true" then
+             ["", (if $nh then "Shadow mode: no approval is posted. This shows what auto-approval would need."
+                   else "Shadow mode: no approval is posted." end)]
+           else [] end)
+        + (if $nh then ["", "CI status is not checked by this review."] else [] end)
+        | join("\n")) }
+' ai-review/verdict.json > checklist.json; then
+  checklist_md=$(jq -r '.md' checklist.json)
+  blockers_attr=" blockers=human:$(jq -r '.human' checklist.json),fixable:$(jq -r '.fixable' checklist.json)"
+else
+  # Display only: a checklist error must never stop the review from posting.
+  echo "::warning::Could not build the checklist of blockers; posting the summary without it."
+  checklist_md=""
+  blockers_attr=""
+fi
+
 {
+  if [ -n "$checklist_md" ]; then
+    printf '%s\n' "$checklist_md"
+    echo ""
+  fi
   echo "<details>"
   echo "<summary>🤖 AI review - ${prefix}${verdict} — confidence ${confidence} (click to expand)</summary>"
   echo ""
@@ -363,16 +568,17 @@ esac
 # LAST line of the review body, after any folded-in fallback findings — keeping
 # the "body ends with the marker" contract and preventing marker-poisoning.
 #
-# `config=` is appended LAST so parsers that read the earlier attributes by name
-# keep working. The name was validated by load-config.sh, and is checked against
+# `blockers=human:N,fixable:M` (the checklist counts) follows `shadow=`, and
+# `config=` is appended LAST, so parsers that read the earlier attributes by
+# name keep working. The name was validated by load-config.sh, and is checked against
 # the same pattern here because it lands in a machine-read marker: anything else
 # is left out, and a marker without `config=` counts toward every config's cap.
 config_attr=""
 if [[ "${CONFIG_NAME:-}" =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]] && [[ "$CONFIG_NAME" != *..* ]]; then
   config_attr=" config=${CONFIG_NAME}"
 fi
-printf '<!-- ai-review verdict=%s escalation_type=%s confidence=%s shadow=%s%s -->\n' \
-  "$verdict" "$esc" "$confidence" "$SHADOW_MODE" "$config_attr" > summary-marker.md
+printf '<!-- ai-review verdict=%s escalation_type=%s confidence=%s shadow=%s%s%s -->\n' \
+  "$verdict" "$esc" "$confidence" "$SHADOW_MODE" "$blockers_attr" "$config_attr" > summary-marker.md
 
 # commit_id anchors comments to the exact reviewed commit (HEAD_SHA); without it
 # GitHub uses the PR's latest commit, so a push landing meanwhile could attach
