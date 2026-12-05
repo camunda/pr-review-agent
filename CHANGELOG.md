@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.0.1](https://github.com/camunda/pr-review-agent/compare/v2.0.0...v2.0.1) (2026-12-05)
+
+
+### Dependencies
+
+* update anthropics/claude-code-action action to v1.0.292 ([#47](https://github.com/camunda/pr-review-agent/issues/47)) ([6cc7516](https://github.com/camunda/pr-review-agent/commit/6cc7516676cb182fe8f79e3ab8a28ce8b9eb74cb))
+
 ## [2.0.0](https://github.com/camunda/pr-review-agent/compare/v1.0.2...v2.0.0) (2026-12-03)
 
 
