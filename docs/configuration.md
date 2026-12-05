@@ -146,6 +146,49 @@ and the estimated cost of the review, just above the hidden calibration marker:
   are untrusted ([security model](security-model.md)). The `decide` job drops a model
   that does not match the `agent.model` pattern, and a cost that is not a plain number.
 
+### Checklist of blockers and the rubric headings
+
+Every review comment starts with a headline. When the verdict is NEEDS_HUMAN, a
+checklist of what blocks auto-approval follows. The details stay collapsed below it.
+
+| Case | Headline |
+| --- | --- |
+| At least one item needs a human approval | **This PR needs a human approval.** Auto-approval is not possible because of: … |
+| Only items that the author can fix | **No rule blocks auto-approval.** Fix these items. The next review can then approve. |
+| AUTO_APPROVE | **No blockers found.** |
+
+The workflow, not the agent, puts each item in a group. It uses the source of the item:
+
+| Source | Group |
+| --- | --- |
+| A rule in `escalation.rules` (or a built-in rule) that matched a changed file | Needs a human approval |
+| A rubric heading in the `## Escalate to human` section | Needs a human approval |
+| A rubric heading in the `## Auto-approve criteria` section | The author can fix it |
+| An open ❌ or ❓ inline finding | The author can fix it |
+| Confidence below 0.85, when the agent says what the author can do | The author can fix it |
+| Confidence below 0.85, without such an action | Needs a human approval |
+| Anything else, for example a heading that is not in the rubric | Needs a human approval |
+
+To make the groups work, your rubric must have these two `##` section headings. Put
+each rule or criterion below them as a `###` (or deeper) heading:
+
+- `## Escalate to human`
+- `## Auto-approve criteria`
+
+A section heading matches by its start, so `## Escalate to human (never auto-approve)`
+also counts. The default rubric (`prompts/rubric-default.md`) uses both headings. A
+rubric without them still works, but the checklist then lists all of its rubric items
+under "needs a human approval".
+
+- Items that need a human approval name only the rule and the files. They do not say
+  whom to ask: your CODEOWNERS file requests the reviewers.
+- The checklist shows every item that needs a human approval, and at most 10 items that
+  the author can fix.
+- The review does not check CI. The checklist says so in one fixed line.
+- The checklist is display only. It never changes the verdict.
+- The hidden marker at the end of the review comment counts the items:
+  `<!-- ai-review verdict=... shadow=... blockers=human:N,fixable:M config=<name> -->`.
+
 ### Capping automatic reviews
 
 A review runs on every push, so a coding agent that fixes each finding and pushes again
@@ -203,7 +246,8 @@ Patterns use bash glob matching against the repo-relative path of every changed 
   `auth/*` as well if you need the root.
 - `?` and `[abc]` work as usual. Brace expansion (`{a,b}`) is **not** supported. List
   each pattern separately.
-- Rules are checked in order and the first match wins (its `reason` is shown).
+- Every rule is checked. The review summary lists each matched rule by its `reason`,
+  with up to 5 matched files per rule.
 
 Every team also gets these **built-in rules**, checked before team rules. They cannot
 be removed:
