@@ -205,7 +205,7 @@ jobs:
       - name: Wrap the Anthropic key for the review job
         id: wrap_jwt
         if: steps.should.outputs.run == 'true'
-        uses: camunda/infra-global-github-actions/vault-wrapped-secrets/wrap@20cb58c9ce170db539d649284bae2c35440ababd # vault-wrapped-secrets-1.0.2
+        uses: camunda/infra-global-github-actions/vault-wrapped-secrets/wrap@9547751e1748d096c559639f012fd6c20315e8ab # vault-wrapped-secrets-1.0.3
         with:
           vault-url: ${{ secrets.VAULT_ADDR }}
           vault-auth-jwt-path: ${{ secrets.VAULT_JWT_PATH }}
@@ -356,7 +356,7 @@ jobs:
       # expired or something else unwrapped it first.
       - name: Unwrap the Anthropic key
         id: unwrap
-        uses: camunda/infra-global-github-actions/vault-wrapped-secrets/unwrap@20cb58c9ce170db539d649284bae2c35440ababd # vault-wrapped-secrets-1.0.2
+        uses: camunda/infra-global-github-actions/vault-wrapped-secrets/unwrap@9547751e1748d096c559639f012fd6c20315e8ab # vault-wrapped-secrets-1.0.3
         with:
           vault-url: ${{ secrets.VAULT_ADDR }}
           wrap-token: ${{ needs.config.outputs.anthropic_wrap_token }}
