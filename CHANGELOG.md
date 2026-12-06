@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.0.1](https://github.com/camunda/pr-review-agent/compare/v2.0.0...v2.0.1) (2026-12-06)
+
+
+### Dependencies
+
+* update anthropics/claude-code-action action to v1.0.292 ([#47](https://github.com/camunda/pr-review-agent/issues/47)) ([6cc7516](https://github.com/camunda/pr-review-agent/commit/6cc7516676cb182fe8f79e3ab8a28ce8b9eb74cb))
+* update anthropics/claude-code-action action to v1.0.293 ([#51](https://github.com/camunda/pr-review-agent/issues/51)) ([89bbbdf](https://github.com/camunda/pr-review-agent/commit/89bbbdff82f588e323b6b0f04486c41bb73b12bc))
+* update dependency camunda/infra-global-github-actions/vault-wrapped-secrets to v1.0.3 ([#49](https://github.com/camunda/pr-review-agent/issues/49)) ([189c270](https://github.com/camunda/pr-review-agent/commit/189c27034c98bd9408f087324a762fab99d1bc51))
+* update step-security/harden-runner action to v2.24.0 ([#50](https://github.com/camunda/pr-review-agent/issues/50)) ([d8d74e4](https://github.com/camunda/pr-review-agent/commit/d8d74e44352795ebd88ba78c85cd59c84f7e2186))
+
 ## [2.0.0](https://github.com/camunda/pr-review-agent/compare/v1.0.2...v2.0.0) (2026-12-03)
 
 
