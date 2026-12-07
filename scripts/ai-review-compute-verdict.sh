@@ -444,6 +444,11 @@ if jq -c \
     ($rule | norm) as $r
     | [$headings[] | select((.h | norm) == $r) | .s] as $m
     | if ($m | length) > 0 and all($m[]; . == "fixable") then "fixable" else "human" end;
+  # True only for a heading in the rubric "## Escalate to human" section.
+  def escalate_rule($rule):
+    ($rule | norm) as $r
+    | [$headings[] | select((.h | norm) == $r) | .s] as $m
+    | ($m | length) > 0 and all($m[]; . == "human");
   def sentence_end: if test("[.?!]$") then . else . + "." end;
   def lead: (.body | capture("^[^A-Za-z0-9]*?(?<c>👍|:\\+1:|❌|:x:|❓|:question:|🔧|:wrench:|💭|🙃)").c) // "";
 
@@ -543,6 +548,12 @@ if jq -c \
   | (if $nh and ($h0 | length) == 0 and ($fixable | length) == 0
      then ["a reason that the review did not name (see the details below)"]
      else $h0 end) as $human
+  # Every human item comes from a review rule (an escalation rule or a heading in
+  # the rubric "## Escalate to human" section). Then the headline says so, and
+  # that there is nothing to fix for these items.
+  | (($h0 | length) > 0 and ($conf_items | length) == 0 and ($fallback | not)
+     and all($grouped[] | select(.group == "human");
+             .kind == "rubric" and .rule != "" and escalate_rule(.rule))) as $rules_only
 
   | ($fixable[0:$cap] | map("- [ ] " + .)
      + (if ($fixable | length) > $cap
@@ -554,7 +565,13 @@ if jq -c \
       md: ((
         if $nh | not then ["🤖 **No blockers found.**"]
         elif ($human | length) > 0 then
-          (if ($human | length) == 1
+          (if $rules_only then
+             ["🤖 **Needs a human approval.** The team\u2019s review rules always send changes in "
+              + (if ($human | length) == 1
+                 then "this area to a human. There is nothing to fix for it:"
+                 else "these areas to a human. There is nothing to fix for them:" end), ""]
+             + ($human | map("- " + .))
+           elif ($human | length) == 1
            then ["🤖 **Needs a human approval because of:** " + ($human[0] | sentence_end)]
            else ["🤖 **Needs a human approval because of:**", ""]
                 + ($human | map("- " + .)) end)

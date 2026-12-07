@@ -19,6 +19,8 @@ const DEFAULT_RUBRIC = path.join(ROOT, 'prompts', 'rubric-default.md');
 const ZWSP = '​';
 
 const HUMAN_HEADLINE = '**Needs a human approval because of:**';
+const RULES_HEADLINE = '**Needs a human approval.** The team’s review rules always send changes in these areas to a human. There is nothing to fix for them:';
+const RULE_HEADLINE = '**Needs a human approval.** The team’s review rules always send changes in this area to a human. There is nothing to fix for it:';
 const FIXABLE_HEADLINE = '**Auto-approval is blocked by:**';
 const CI_LINE = 'This review does not check CI.';
 const SHADOW_LINE = '<sub>Shadow mode: nothing is approved. This review does not check CI.</sub>';
@@ -114,7 +116,7 @@ test('each item gets its group from its source, not from the agent', () => {
     GATE_MATCHES: JSON.stringify([{ reason: 'db migration', files: ['restapi/db/V1.sql'], more: 0 }]),
   });
 
-  assert.ok(head.startsWith(`🤖 ${HUMAN_HEADLINE}`));
+  assert.ok(head.startsWith(`🤖 ${RULES_HEADLINE}`));
   assert.deepStrictEqual(humanItems(head), [
     'db migration (`restapi/db/V1.sql`)',
     'Persistent data (`restapi/db/Foo.java`)',
@@ -137,6 +139,7 @@ test('a heading that is not in the rubric, or an unknown kind, needs a human', (
       { kind: 'vibes', rule: 'B — Well-tested features', files: [], action: 'Do something.' },
     ],
   }));
+  assert.ok(head.startsWith(`🤖 ${HUMAN_HEADLINE}`), "a heading that is not in the rubric is no review rule");
   assert.deepStrictEqual(humanItems(head), ['Made-up criterion', 'B — Well-tested features']);
   assert.deepStrictEqual(fixableItems(head), []);
   assert.match(marker, / blockers=human:2,fixable:0 config=team -->/);
@@ -383,6 +386,7 @@ test('without a valid GATE_MATCHES the first gate match is still listed', () => 
       GATE_MATCHES: matches,
     });
     assert.deepStrictEqual(humanItems(head), ['db migration (`restapi/db/V1.sql`)']);
+    assert.ok(head.startsWith(`🤖 ${RULE_HEADLINE}\n\n- db migration`));
     assert.ok(!body.includes('**Escalation paths:**'), 'the checklist lists the gate rule');
   }
 });
@@ -446,4 +450,31 @@ test('agent text in a fixable item cannot mention people or fake the marker', ()
   assert.strictEqual(fixableItems(head).length, 2);
   assert.ok(!/@(?!​)/.test(head), 'every @ is followed by a zero-width space');
   assert.ok(!head.includes('<!--'), 'no HTML comment opener survives');
+});
+
+test('the rules headline appears only when every human item is a review rule', () => {
+  const gate = {
+    GATE_ESCALATE: 'true',
+    GATE_REASON: 'repo config',
+    GATE_MATCH: 'AGENTS.md',
+    GATE_MATCHES: JSON.stringify([{ reason: 'repo config', files: ['AGENTS.md'], more: 0 }]),
+  };
+  // A gate rule and a heading under "## Escalate to human".
+  const rules = compute(verdictJson({
+    blockers: [{ kind: 'rubric', rule: 'Persistent data', files: ['db/a.sql'], action: '' }],
+  }), gate).head;
+  assert.ok(rules.startsWith(`🤖 ${RULES_HEADLINE}\n\n- repo config`));
+  assert.ok(!rules.includes('because of'));
+
+  // Low confidence is no review rule: the plain headline names the reasons.
+  const mixed = compute(verdictJson({
+    confidence: 0.6,
+    blockers: [{ kind: 'confidence', rule: 'Confidence threshold', files: [], action: '' }],
+  }), gate).head;
+  assert.ok(mixed.startsWith(`🤖 ${HUMAN_HEADLINE}`));
+  assert.ok(!mixed.includes('review rules'));
+
+  // The fallback (escalation_paths only) is no review rule either.
+  const fallback = compute(verdictJson({ escalation_paths: ['Persistent data'] })).head;
+  assert.ok(fallback.startsWith(`🤖 ${HUMAN_HEADLINE}`));
 });

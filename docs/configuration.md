@@ -153,7 +153,8 @@ checklist of what blocks auto-approval follows. The details stay collapsed below
 
 | Case | Headline |
 | --- | --- |
-| At least one item needs a human approval | **Needs a human approval because of:** …, then one line with the number of ❌ findings to fix before the human review. Rubric criteria for auto-approval are not shown: they do not matter when a human must approve. |
+| At least one item needs a human approval, and every such item is a review rule (a rule in `escalation.rules`, a built-in rule, or a heading in `## Escalate to human`) | **Needs a human approval.** The team’s review rules always send changes in these areas to a human. There is nothing to fix for them: …, then the same line about ❌ findings as in the next row |
+| At least one item needs a human approval (other cases, for example low confidence) | **Needs a human approval because of:** …, then one line with the number of ❌ findings to fix before the human review. Rubric criteria for auto-approval are not shown: they do not matter when a human must approve. |
 | Only items that the author can fix | **Auto-approval is blocked by:** …, then how to get a new review |
 | AUTO_APPROVE | **No blockers found.** |
 
