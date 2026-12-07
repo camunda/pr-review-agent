@@ -265,7 +265,7 @@ Write `ai-review/verdict.json` (relative to the repository root) with exactly:
 ### Rules for `blockers[]`
 
 The workflow shows the author a checklist of what blocks auto-approval. It
-builds that checklist from `blockers[]`, the escalation gate and your ❌/❓
+builds that checklist from `blockers[]`, the escalation gate and your ❌
 findings. The workflow, not you, decides which items need a human approval and
 which items the author can fix: it reads the rubric section that each `rule`
 is in.

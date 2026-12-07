@@ -125,8 +125,8 @@ test('each item gets its group from its source, not from the agent', () => {
   assert.deepStrictEqual(fixableItems(head), [
     'Add a line about your manual test (B — Well-tested features).',
     '❌ `src/A.java:7`: `foo` can be null here.',
-    '❓ `src/Cache.java:42`: May users wait several minutes during an outage?',
   ]);
+  assert.ok(!head.includes('Cache.java'), 'a ❓ question does not block, so it is not listed');
   assert.ok(head.includes(CI_LINE));
 });
 
@@ -320,7 +320,7 @@ test('an AUTO_APPROVE below the confidence floor lists the floor as a human item
 });
 
 test('all human items are shown, and at most 10 fixable items', () => {
-  const inline = Array.from({ length: 13 }, (_, i) => finding(`src/F${i}.java`, i + 1, `❓ Question ${i}?`));
+  const inline = Array.from({ length: 13 }, (_, i) => finding(`src/F${i}.java`, i + 1, `❌ Bug ${i}.`));
   const gate = Array.from({ length: 12 }, (_, i) => ({ reason: `rule ${i}`, files: [`f${i}`], more: 0 }));
   const { head, marker } = compute(verdictJson({ inline_findings: inline, escalation_paths: ['x'] }), {
     GATE_ESCALATE: 'true',
@@ -377,7 +377,7 @@ test('agent text in the checklist cannot mention people or fake the marker', () 
   assert.ok(head.includes(`@${ZWSP}org/team`));
 });
 
-test('a ❌ or ❓ finding that is not tied to a line is an item the author can fix', () => {
+test('a ❌ finding that is not tied to a line is an item the author can fix', () => {
   const { head, marker } = compute(verdictJson({
     escalation_type: 'FINDINGS',
     findings_markdown: [
@@ -396,9 +396,20 @@ test('a ❌ or ❓ finding that is not tied to a line is an item the author can 
   assert.ok(head.startsWith(`🤖 ${FIXABLE_HEADLINE}`), 'not "needs a human"');
   assert.deepStrictEqual(fixableItems(head), [
     '❌ The new endpoint is not wired into the router, so it returns 404.',
-    '❓ `a.js:3`: Is this intended?',
-    '❓ Is the old endpoint still needed?',
   ]);
   assert.ok(!head.includes(FALLBACK_NOTE));
-  assert.match(marker, / blockers=human:0,fixable:3 /);
+  assert.match(marker, / blockers=human:0,fixable:1 /);
+});
+
+test('a ❓ question is listed only when the agent escalated for FINDINGS and wrote no ❌', () => {
+  const question = { inline_findings: [finding('a.js', 3, '❓ Is this intended?')], findings_markdown: '❓ Is the old endpoint still needed?' };
+
+  // POLICY: the question does not block auto-approval, so it is not listed.
+  let { head } = compute(verdictJson({ ...question, escalation_paths: ['Persistent data'] }));
+  assert.deepStrictEqual(fixableItems(head), []);
+
+  // FINDINGS without a ❌: the questions are what blocks.
+  ({ head } = compute(verdictJson({ ...question, escalation_type: 'FINDINGS' })));
+  assert.ok(head.startsWith(`🤖 ${FIXABLE_HEADLINE}`));
+  assert.deepStrictEqual(fixableItems(head), ['❓ `a.js:3`: Is this intended?', '❓ Is the old endpoint still needed?']);
 });

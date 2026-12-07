@@ -164,7 +164,8 @@ The workflow, not the agent, puts each item in a group. It uses the source of th
 | A rule in `escalation.rules` (or a built-in rule) that matched a changed file | Needs a human approval |
 | A rubric heading in the `## Escalate to human` section | Needs a human approval |
 | A rubric heading in the `## Auto-approve criteria` section | The author can fix it |
-| An open ❌ or ❓ finding, inline or not tied to a line | The author can fix it |
+| An open ❌ finding, inline or not tied to a line | The author can fix it |
+| An open ❓ finding | Not listed: a question does not block auto-approval. Only when the agent escalated for `FINDINGS` and wrote no ❌ finding are its ❓ findings listed as items the author can fix |
 | Confidence below 0.85, when the agent says what the author can do | The author can fix it |
 | Confidence below 0.85, without such an action | Needs a human approval |
 | Anything else, for example a heading that is not in the rubric | Needs a human approval |

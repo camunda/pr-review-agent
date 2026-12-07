@@ -271,7 +271,7 @@ praise_sel='(lead == "👍" or lead == ":+1:")'
 jq "$lead_code map(select($praise_sel | not))" inline-norm.json > inline-nonpraise.json
 jq -r "$lead_code .[] | select($praise_sel) | \"ai-review: dropped praise-only (👍) inline finding at \(.path|@json):\(.line)\"" inline-norm.json
 mv inline-nonpraise.json inline-norm.json
-# The checklist lists every open ❌/❓ finding, including one that the dedup
+# The checklist lists every open ❌ finding (and ❓ only as described there), including one that the dedup
 # pass below drops because it was raised in an earlier round: it is still open.
 cp inline-norm.json inline-open.json
 
@@ -379,7 +379,9 @@ esac
 #   gate path rule                               -> human
 #   rubric heading under "## Escalate to human"  -> human
 #   rubric heading under "## Auto-approve criteria" -> fixable
-#   open ❌/❓ inline finding                      -> fixable
+#   open ❌ finding, inline or not tied to a line -> fixable
+#   open ❓ finding: not listed, as it does not block; only when the agent
+#   escalated for FINDINGS or BOTH and wrote no ❌    -> fixable
 #   confidence below 0.85, with an action        -> fixable (else human)
 #   unknown kind, or a heading not in the rubric -> human
 # Section headings match by their start, so "## Escalate to human (never
@@ -425,6 +427,7 @@ if jq -c \
   --argjson headings "$rubric_headings" \
   --argjson cap "$FIXABLE_SHOWN_CAP" \
   --arg nlf "$nl_findings" \
+  --arg esctype "$esc" \
   --slurpfile findings inline-open.json '
   def s: if type == "string" then . else "" end;
   def one_line: gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "");
@@ -490,7 +493,7 @@ if jq -c \
   | (if $conf_override and ([$blockers[] | select(.kind == "confidence")] | length) == 0
      then ["Confidence below the 0.85 approval threshold"] else [] end) as $conf_items
 
-  # Open ❌/❓ findings: emoji, file:line and the first sentence. ❌ first.
+  # Open ❌ (and ❓) findings: emoji, file:line and the first sentence. ❌ first.
   # Findings that are not tied to one line (findings_markdown) count too: each
   # paragraph that starts with ❌ or ❓ is one item, without a file:line. That
   # text is escaped already, so it is not escaped again.
@@ -515,7 +518,14 @@ if jq -c \
            | (.body | first_sentence) as $sent
            | select($sent != "")
            | { rank: (if $e == "❌" then 0 else 1 end), text: ($e + " " + $sent) })) as $nl_items
-  | ($inline_items + $nl_items | sort_by(.rank) | map(.text)) as $finding_items
+  # Only what blocks auto-approval: the ❌ findings. A ❓ question does not block,
+  # so it is not listed. Exception: the agent escalated for FINDINGS (or BOTH) and
+  # wrote no ❌, so its ❓ findings are what blocks.
+  | ($inline_items + $nl_items | sort_by(.rank)) as $all_findings
+  | (if any($all_findings[]; .rank == 0) then [$all_findings[] | select(.rank == 0)]
+     elif $esctype == "FINDINGS" or $esctype == "BOTH" then $all_findings
+     else [] end
+     | map(.text)) as $finding_items
 
   # Fallback: the agent says NEEDS_HUMAN but named no structured blocker.
   # Use its escalation_paths, all as human items.
