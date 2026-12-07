@@ -33,16 +33,14 @@ on:
       runs_on:
         description: >-
           Runner label for all jobs. On a public repository the review job
-          always runs on `ubuntu-latest`, because the egress firewall
-          (harden-runner) does not work on `ubuntu-slim` or self-hosted runners.
+          always runs on `ubuntu-latest`.
         required: false
         type: string
         default: ubuntu-slim
       egress_policy:
         description: >-
-          Network egress policy of the review job on a public repository:
-          `block` (only the allowlisted hosts) or `audit` (log only, to find
-          missing hosts). Private repositories are not filtered.
+          Deprecated, has no effect. The review job no longer filters network
+          egress. The input stays so that callers that pass it do not fail.
         required: false
         type: string
         default: block
@@ -283,7 +281,9 @@ jobs:
     name: AI review (read-only)
     needs: config
     if: needs.config.outputs.run == 'true'
-    # harden-runner needs a GitHub-hosted VM (not ubuntu-slim, not self-hosted).
+    # Public repositories stay on the full VM they used while this job had an
+    # egress firewall, so their reviews do not move to a runner with other
+    # limits (for example the job time limit of ubuntu-slim).
     runs-on: ${{ github.event.repository.private && inputs.runs_on || 'ubuntu-latest' }}
     timeout-minutes: ${{ fromJSON(needs.config.outputs.timeout_minutes) }}
     permissions:
@@ -300,38 +300,6 @@ jobs:
     env:
       SHADOW_MODE: ${{ needs.config.outputs.shadow_mode }}
     steps:
-      # Public repositories: anyone can comment, so prompt injection is
-      # realistic. The job can only reach the hosts below, so an injected
-      # agent cannot send the key elsewhere. harden-runner turns the firewall
-      # on in its `pre` step at job start, wherever this step stands, so the
-      # list covers the whole job: the Vault unwrap, the checkouts and the
-      # artifact steps too. It is first so the order matches what happens.
-      # sudo is disabled so the firewall cannot be removed. Private repos:
-      # harden-runner needs a paid plan there, and the risk is lower (only org
-      # members comment).
-      - name: Restrict network egress (public repositories)
-        if: ${{ !github.event.repository.private }}
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
-        with:
-          egress-policy: ${{ inputs.egress_policy }}
-          disable-sudo-and-containers: true
-          # Camunda Vault (unwrap only: this job holds no Vault credential);
-          # Claude API; GitHub API (gh, dedup); Bun download (github.com and its
-          # release redirects); Bun dependencies of claude-code-action; Claude
-          # Code installer; artifact upload/download.
-          allowed-endpoints: >-
-            vault.int.camunda.com:443
-            api.anthropic.com:443
-            api.github.com:443
-            github.com:443
-            objects.githubusercontent.com:443
-            release-assets.githubusercontent.com:443
-            registry.npmjs.org:443
-            claude.ai:443
-            downloads.claude.ai:443
-            results-receiver.actions.githubusercontent.com:443
-            *.blob.core.windows.net:443
-
       # Before the unwrap, so the always() transcript steps get a path even
       # when a later step (the OIDC check, the unwrap) fails the job early.
       - name: Resolve session transcript path
@@ -437,7 +405,7 @@ jobs:
           # drivers). claude-code-action only writes the repo config.
           GIT_CONFIG_NOSYSTEM: "1"
           GIT_CONFIG_GLOBAL: /dev/null
-          # No telemetry or auto-update traffic, so the egress allowlist stays short.
+          # No telemetry or auto-update traffic from the agent.
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
         with:
           anthropic_api_key: ${{ fromJSON(steps.unwrap.outputs.secrets || '{}').ANTHROPIC_API_KEY }}
