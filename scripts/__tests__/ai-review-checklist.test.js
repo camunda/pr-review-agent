@@ -325,18 +325,19 @@ test('an AUTO_APPROVE below the confidence floor lists the floor as a human item
   assert.ok(!head.includes(FALLBACK_NOTE));
 });
 
-test('all human items are shown, with a pointer to the ❌ findings', () => {
+test('10 human items are shown, the rest are collapsed, with a pointer to the ❌ findings', () => {
   const inline = Array.from({ length: 13 }, (_, i) => finding(`src/F${i}.java`, i + 1, `❌ Bug ${i}.`));
   const gate = Array.from({ length: 12 }, (_, i) => ({ reason: `rule ${i}`, files: [`f${i}`], more: 0 }));
-  const { head, marker } = compute(verdictJson({ inline_findings: inline, escalation_paths: ['x'] }), {
+  const { head, body, marker } = compute(verdictJson({ inline_findings: inline, escalation_paths: ['x'] }), {
     GATE_ESCALATE: 'true',
     GATE_REASON: 'rule 0',
     GATE_MATCH: 'f0',
     GATE_MATCHES: JSON.stringify(gate),
   });
-  assert.strictEqual(humanItems(head).length, 13, '12 gate rules and the escalation path');
+  assert.strictEqual(humanItems(head).length, 10, 'at most 10 visible items');
+  assert.ok(body.includes('<summary>…and 3 more</summary>\n\n- rule 10 (`f10`)\n- rule 11 (`f11`)\n- x\n\n</details>'), '12 gate rules and the escalation path, the rest collapsed');
   assert.deepStrictEqual(fixableItems(head), []);
-  assert.ok(head.includes('The review also found 13 ❌ findings. Fix them before the human review'));
+  assert.ok(body.includes('</details>\n\nThe review also found 13 ❌ findings. Fix them before the human review'));
   assert.match(marker, / blockers=human:13,fixable:13 /);
 });
 
@@ -351,14 +352,15 @@ test('the findings get one item, and at most 10 items are shown', () => {
   const rubric = path.join(dir, 'rubric.md');
   const names = Array.from({ length: 12 }, (_, i) => `C${i}`);
   fs.writeFileSync(rubric, '## Auto-approve criteria\n\n' + names.map((n) => `### ${n}\n`).join('\n'));
-  ({ head, marker } = compute(verdictJson({
+  let body;
+  ({ head, body, marker } = compute(verdictJson({
     blockers: names.map((n) => ({ kind: 'rubric', rule: n, files: [], action: `Do ${n}.` })),
     inline_findings: [finding('a.js', 1, '❌ Broken.')],
   }), { RUBRIC_FILE: rubric }));
   const items = fixableItems(head);
   assert.strictEqual(items.length, 10);
   assert.strictEqual(items[0], 'Fix the 1 ❌ finding (see the comments below).');
-  assert.ok(head.includes('- …and 3 more.'));
+  assert.ok(body.includes('<summary>…and 3 more</summary>\n\n- [ ] Do C9 (C9).\n- [ ] Do C10 (C10).\n- [ ] Do C11 (C11).\n'), 'the overflow is collapsed, not hidden');
   assert.match(marker, / blockers=human:0,fixable:13 /);
 });
 
@@ -498,4 +500,41 @@ test('the rules headline appears only when every human item is a review rule', (
   // The fallback (escalation_paths only) is no review rule either.
   const fallback = compute(verdictJson({ escalation_paths: ['Persistent data'] })).head;
   assert.ok(fallback.startsWith(`🤖 ${HUMAN_HEADLINE}`));
+});
+
+test('a long list cannot push the review body over the GitHub limit', () => {
+  const long = (c) => c.repeat(250);
+  const names = Array.from({ length: 50 }, (_, i) => `R${i} ${long('r')}`);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-review-rubric-'));
+  const rubric = path.join(dir, 'rubric.md');
+  fs.writeFileSync(rubric, '## Escalate to human\n\n' + names.map((n) => `### ${n.slice(0, 200)}\n`).join('\n'));
+  const { body, head, marker } = compute(verdictJson({
+    blockers: names.map((n, i) => ({
+      kind: 'rubric', rule: n, action: '',
+      files: Array.from({ length: 5 }, (_, j) => `${i}-${j}-${long('f')}`),
+    })),
+    findings_markdown: '💭 ' + long('m').repeat(90),
+  }), { RUBRIC_FILE: rubric });
+  assert.ok(body.length < 40000, `body has ${body.length} characters`);
+  assert.strictEqual(humanItems(head).length, 10);
+  assert.match(body, /<summary>…and 40 more<\/summary>/);
+  assert.match(body, /- …and \d+ more\.\n\n<\/details>/, 'what does not fit is counted');
+  assert.match(marker, / blockers=human:50,fixable:0 /);
+});
+
+test('low confidence is a human item, also when the agent itself said NEEDS_HUMAN', () => {
+  const { head, marker } = compute(verdictJson({
+    confidence: 0.7,
+    blockers: [{ kind: 'rubric', rule: 'B — Well-tested features', files: [], action: 'Add a line about your manual test.' }],
+  }));
+  assert.ok(head.startsWith(`🤖 ${HUMAN_HEADLINE} Confidence below the 0.85 approval threshold.`));
+  assert.ok(!head.includes('No rule needs a human approval'));
+  assert.match(marker, / blockers=human:1,fixable:1 /);
+
+  // A confidence blocker from the agent already explains it: no second item.
+  const own = compute(verdictJson({
+    confidence: 0.7,
+    blockers: [{ kind: 'confidence', rule: 'Confidence threshold', files: [], action: 'Explain why the retry is safe.' }],
+  })).head;
+  assert.ok(own.startsWith(`🤖 ${FIXABLE_HEADLINE}`));
 });

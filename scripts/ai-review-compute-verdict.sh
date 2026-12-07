@@ -387,7 +387,11 @@ esac
 # Section headings match by their start, so "## Escalate to human (never
 # auto-approve)" counts. The rubric is RUBRIC_FILE: without it, every rubric
 # item is human. A wrong group gives wrong text, never a wrong verdict.
-FIXABLE_SHOWN_CAP=10
+# Each list shows at most this many items. The rest go into a collapsed
+# section, up to OVERFLOW_CHARS characters, so a long list cannot push the
+# review body over GitHub's 65,536-character limit.
+LIST_SHOWN_CAP=10
+OVERFLOW_CHARS=6000
 rubric_headings='[]'
 if [ -n "${RUBRIC_FILE:-}" ] && [ -f "$RUBRIC_FILE" ]; then
   # One "<section>\t<heading text>" line per heading outside code fences.
@@ -425,7 +429,8 @@ if jq -c \
   --arg opt_in "${OPT_IN_LABEL:-ai-review}" \
   --argjson gate "$gate_matches" \
   --argjson headings "$rubric_headings" \
-  --argjson cap "$FIXABLE_SHOWN_CAP" \
+  --argjson cap "$LIST_SHOWN_CAP" \
+  --argjson overflow_chars "$OVERFLOW_CHARS" \
   --arg nlf "$nl_findings" \
   --arg esctype "$esc" \
   --slurpfile findings inline-open.json '
@@ -450,6 +455,23 @@ if jq -c \
     | [$headings[] | select((.h | norm) == $r) | .s] as $m
     | ($m | length) > 0 and all($m[]; . == "human");
   def sentence_end: if test("[.?!]$") then . else . + "." end;
+  # A list with at most $cap items. The rest go into a collapsed section, as
+  # many as fit in $overflow_chars, then a count of what is left.
+  def capped($prefix):
+    . as $items
+    | ($items[0:$cap] | map($prefix + .))
+      + (if ($items | length) <= $cap then []
+         else $items[$cap:] as $rest
+           | (reduce $rest[] as $x ({used: 0, list: [], full: false};
+                if (.full | not) and .used + ($x | length) <= $overflow_chars
+                then .used += ($x | length) | .list += [$x]
+                else .full = true end)) as $o
+           | ["", "<details>", "<summary>…and \($rest | length) more</summary>", ""]
+             + ($o.list | map($prefix + .))
+             + (if ($rest | length) > ($o.list | length)
+                then ["- …and \(($rest | length) - ($o.list | length)) more."] else [] end)
+             + ["", "</details>"]
+         end);
   def lead: (.body | capture("^[^A-Za-z0-9]*?(?<c>👍|:\\+1:|❌|:x:|❓|:question:|🔧|:wrench:|💭|🙃)").c) // "";
 
   ($final == "NEEDS_HUMAN") as $nh
@@ -495,7 +517,9 @@ if jq -c \
             elif .rule != "" then " (" + (.rule | esc) + ")" else "" end)
          | sentence_end)) as $agent_fixable
 
-  | (if $conf_override and ([$blockers[] | select(.kind == "confidence")] | length) == 0
+  # Low confidence blocks auto-approval, also when the agent itself said
+  # NEEDS_HUMAN: list it when no confidence blocker explains it.
+  | (if ($conf_override or ($nh and $low)) and ([$blockers[] | select(.kind == "confidence")] | length) == 0
      then ["Confidence below the 0.85 approval threshold"] else [] end) as $conf_items
 
   # Open ❌ (and ❓) findings, counted by where they are: inline comments, or
@@ -564,10 +588,7 @@ if jq -c \
                      else " (\($ni) in the comments below, \($no) in “💬 findings not shown inline”)." end))
      end) as $finding_line
   | ($finding_line + $agent_fixable) as $shown
-  | ($shown[0:$cap] | map("- [ ] " + .)
-     + (if ($shown | length) > $cap
-        then ["- …and \(($shown | length) - $cap) more."]
-        else [] end)) as $checklist
+  | ($shown | capped("- [ ] ")) as $checklist
 
   | { human: ($human | length),
       fixable: ($fixable | length),
@@ -579,11 +600,11 @@ if jq -c \
               + (if ($human | length) == 1
                  then "this area to a human. There is nothing to fix for it:"
                  else "these areas to a human. There is nothing to fix for them:" end), ""]
-             + ($human | map("- " + .))
+             + ($human | capped("- "))
            elif ($human | length) == 1
            then ["🤖 **Needs a human approval because of:** " + ($human[0] | sentence_end)]
            else ["🤖 **Needs a human approval because of:**", ""]
-                + ($human | map("- " + .)) end)
+                + ($human | capped("- ")) end)
           # A human must approve anyway, so the rubric criteria for auto-approval do not
           # matter here, and the findings are in the comments already. One line points
           # to the blocking findings. The marker still counts every fixable item.

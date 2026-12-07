@@ -184,8 +184,12 @@ under "needs a human approval".
 
 - Items that need a human approval name only the rule and the files. They do not say
   whom to ask: your CODEOWNERS file requests the reviewers.
-- The checklist shows every item that needs a human approval, and at most 10 items that
-  the author can fix.
+- Each list shows at most 10 items. The rest are in a collapsed "…and N more" section
+  below the list, up to 6,000 characters, so a long list cannot push the review over
+  GitHub's 65,536-character limit. What does not fit there is counted.
+- Confidence below 0.85 is listed as an item that needs a human approval, also when
+  the agent itself returned NEEDS_HUMAN, unless a confidence blocker from the agent
+  already explains it.
 - The ❌ findings get one item that points to them, for example "Fix the 3 ❌ findings
   (2 in the comments below, 1 in “💬 findings not shown inline”)." The checklist does
   not repeat their text, because the inline comments and the 💬 section show it. Each
