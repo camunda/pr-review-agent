@@ -34,7 +34,7 @@ const HEAD_SHA = 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef';
  *   GitHub accepts a review whose commit_id is any of these (marking it outdated
  *   if it is not the tip) and 422s one whose commit_id was force-pushed out.
  */
-function postReview({ failOnComments = false, labelPresent = true, emptyComments = false, failStatus = null, allowFailure = false, prShas = [HEAD_SHA], env = {}, marker = null, droppedDuplicates = '', body = null } = {}) {
+function postReview({ failOnComments = false, labelPresent = true, emptyComments = false, failStatus = null, allowFailure = false, prShas = [HEAD_SHA], env = {}, marker = null, droppedDuplicates = '', body = null, head = null, findingsOther = null } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-review-post-'));
 
   // Artifacts produced upstream by ai-review-compute-verdict.sh.
@@ -42,6 +42,15 @@ function postReview({ failOnComments = false, labelPresent = true, emptyComments
     '<details>\n<summary>🤖 AI review - NEEDS_HUMAN — confidence 0.90 (click to expand)</summary>\n\ndetail\n\n</details>\n';
   const inlineFallback = '- `a.js:1` - a folded finding\n';
   fs.writeFileSync(path.join(dir, 'body.md'), bodyMd);
+  // The parts that ai-review-build-body.sh reads. Without body-details.md it uses body.md as the details.
+  if (head !== null) {
+    fs.writeFileSync(path.join(dir, 'body-head.md'), head);
+    fs.writeFileSync(path.join(dir, 'body-details.md'), bodyMd);
+  }
+  if (findingsOther !== null) {
+    fs.writeFileSync(path.join(dir, 'findings-other.md'), findingsOther);
+    fs.writeFileSync(path.join(dir, 'findings-other-count'), '1\n');
+  }
   fs.writeFileSync(
     path.join(dir, 'summary-marker.md'),
     marker || '<!-- ai-review verdict=NEEDS_HUMAN escalation_type=POLICY confidence=0.90 shadow=true -->\n',
@@ -303,17 +312,41 @@ test('the body-only fallback framing stays within FALLBACK_RESERVE', () => {
 });
 
 test('the body-only retry still carries the checklist of blockers above the details', () => {
-  // A body.md as ai-review-compute-verdict.sh writes it: headline and checklist
-  // first, then the collapsed details.
+  // The parts as ai-review-compute-verdict.sh writes them: headline and
+  // checklist, then the collapsed details.
   const checklist =
     '🤖 **Needs a human approval because of:** db migration (\`restapi/db/V1.sql\`).\n\n' +
-    '**Also fix:**\n\n- [ ] ❓ \`src/Cache.java:42\`: May users wait?\n\n<sub>This review does not check CI.</sub>\n\n';
-  const body = `${checklist}<details>\n<summary>Details — NEEDS_HUMAN · confidence 0.90</summary>\n\ndetail\n\n</details>\n`;
-  const { payloads } = postReview({ failOnComments: true, body });
+    '**Also fix:**\n\n- [ ] ❓ \`src/Cache.java:42\`: May users wait?\n\n<sub>This review does not check CI.</sub>\n';
+  const details = '<details>\n<summary>Details — NEEDS_HUMAN · confidence 0.90</summary>\n\ndetail\n\n</details>\n';
+  const { payloads } = postReview({ failOnComments: true, head: checklist, body: details });
   assert.strictEqual(payloads.length, 2);
   const fallback = payloads[1];
   assert.ok(fallback.body.startsWith(checklist), 'the retry body starts with the checklist');
   assert.ok(fallback.body.indexOf('**Also fix:**') < fallback.body.indexOf('<details>'));
   assert.ok(fallback.body.includes('a folded finding'), 'the folded findings are still added');
   assert.match(lastLine(fallback.body), /^<!-- ai-review verdict=.* -->$/, 'marker stays last');
+});
+
+test('findings that are not shown inline and already-raised findings sit between the checklist and the details', () => {
+  const details = '<details>\n<summary>Details — NEEDS_HUMAN · confidence 0.90</summary>\n\ndetail\n\n</details>\n';
+  const { payloads } = postReview({
+    failOnComments: true,
+    head: '🤖 **Auto-approval is blocked by:**\n\n- [ ] ❌ Broken.\n',
+    body: details,
+    findingsOther: '❌ Broken. More text.\n',
+    droppedDuplicates: '- 🔧 [already raised in an earlier round](https://example.invalid)\n',
+  });
+  const first = payloads[0].body;
+  const retry = payloads[1].body;
+  // First attempt: the inline comments are not folded in.
+  assert.ok(first.includes('<summary>💬 1 finding not shown inline</summary>'));
+  assert.ok(!first.includes('a folded finding'));
+  // Retry: the rejected line findings join the same section, and the count grows.
+  const section = retry.indexOf('<summary>💬 2 findings not shown inline</summary>');
+  const dup = retry.indexOf('<summary>♻️ 1 finding already raised in an earlier review round</summary>');
+  const det = retry.indexOf('<summary>Details — ');
+  assert.ok(retry.indexOf('**Auto-approval is blocked by:**') < section, 'the checklist comes first');
+  assert.ok(section >= 0 && section < dup && dup < det, 'findings, then already raised, then details');
+  assert.ok(retry.slice(section, dup).includes('a folded finding'), 'the folded line findings are in the findings section');
+  assert.ok(retry.slice(section, dup).includes('❌ Broken. More text.'));
 });

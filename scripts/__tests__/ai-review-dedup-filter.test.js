@@ -677,9 +677,9 @@ exit 1
   });
 
   const body = fs.readFileSync(path.join(dir, 'approve-body.md'), 'utf8');
-  assert.ok(body.includes('Finding(s) already raised in an earlier review round'), 'the approval body carries the dedup section header');
+  assert.ok(body.includes('1 finding already raised in an earlier review round'), 'the approval body carries the dedup section header');
   assert.ok(body.includes(dedupUrl(0)), 'the approval body links to the original comment');
-  assert.ok(body.indexOf('Finding(s) already raised') < body.indexOf('<!-- ai-review verdict=AUTO_APPROVE'), 'the dedup section is before the marker');
+  assert.ok(body.indexOf('1 finding already raised') < body.indexOf('<!-- ai-review verdict=AUTO_APPROVE'), 'the dedup section is before the marker');
   assert.ok(/verdict=AUTO_APPROVE[^\n]*-->\n?$/.test(body.trimEnd() + '\n'), 'the calibration marker still ends the approval body');
   const payload = JSON.parse(fs.readFileSync(path.join(dir, 'approve-payload.json'), 'utf8'));
   assert.strictEqual(payload.event, 'APPROVE');

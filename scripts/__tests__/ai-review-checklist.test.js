@@ -376,3 +376,29 @@ test('agent text in the checklist cannot mention people or fake the marker', () 
   assert.ok(!head.includes('<!--'), 'no HTML comment opener survives');
   assert.ok(head.includes(`@${ZWSP}org/team`));
 });
+
+test('a ❌ or ❓ finding that is not tied to a line is an item the author can fix', () => {
+  const { head, marker } = compute(verdictJson({
+    escalation_type: 'FINDINGS',
+    findings_markdown: [
+      '❌ The new endpoint is not wired into the router, so it returns 404. More text.',
+      '**Likelihood**: `high` · **End-user severity**: `high`',
+      '',
+      '🔧 A suggestion is no blocker.',
+      '',
+      '❓ Is the old endpoint still needed? Details.',
+      '',
+      '### Verification not performed',
+      '- ❌ This bullet is not a finding.',
+    ].join('\n'),
+    inline_findings: [finding('a.js', 3, '❓ Is this intended?')],
+  }));
+  assert.ok(head.startsWith(`🤖 ${FIXABLE_HEADLINE}`), 'not "needs a human"');
+  assert.deepStrictEqual(fixableItems(head), [
+    '❌ The new endpoint is not wired into the router, so it returns 404.',
+    '❓ `a.js:3`: Is this intended?',
+    '❓ Is the old endpoint still needed?',
+  ]);
+  assert.ok(!head.includes(FALLBACK_NOTE));
+  assert.match(marker, / blockers=human:0,fixable:3 /);
+});

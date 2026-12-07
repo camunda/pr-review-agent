@@ -6,7 +6,8 @@
 # the approval.
 #
 # Expects: PR, GITHUB_REPOSITORY and HEAD_SHA (the commit the agent reviewed)
-# env vars (and GH_REPO when run outside the reviewed repo), plus body.md, summary-marker.md, inline-fallback.md, and
+# env vars (and GH_REPO when run outside the reviewed repo), plus the body parts that
+# ai-review-build-body.sh reads (body-head.md, body-details.md, summary-marker.md, inline-fallback.md, and
 # optionally dropped-duplicates.md in the working directory.
 # CONFIG_MODEL, AGENT_MODEL, AGENT_CLAUDE_CODE_VERSION and AGENT_COST_USD are
 # optional and passed on to ai-review-footer.sh.
@@ -65,46 +66,13 @@ fi
 # them into the approval body if the inline review was rejected.
 # AGENT_SCRIPTS_DIR lets tests substitute a stub; in CI it is this directory.
 bash "${AGENT_SCRIPTS_DIR:-$(dirname "${BASH_SOURCE[0]}")}/ai-review-post-inline.sh"
-cp body.md body-final.md
-if [ "$(cat inline-post-ok.txt)" = "false" ] && [ -s inline-fallback.md ]; then
-  {
-    echo ""
-    echo "---"
-    echo ""
-    echo "<details>"
-    echo "<summary>⚠️ Some finding(s) that couldn't be posted inline (click to expand)</summary>"
-    echo ""
-    echo "> These line-specific findings could not be posted as inline comments (e.g. a line outside the diff, or a transient GitHub API error), so they are listed here instead:"
-    echo ""
-    cat inline-fallback.md
-    echo ""
-    echo "</details>"
-  } >> body-final.md
-fi
-
-if [ -s dropped-duplicates.md ]; then
-  {
-    echo ""
-    echo "---"
-    echo ""
-    echo "<details>"
-    echo "<summary>♻️ Finding(s) already raised in an earlier review round (click to expand)</summary>"
-    echo ""
-    echo "> These findings duplicate comments already posted on this PR, so they were not re-posted inline. The emoji is **this round's** severity; the linked earlier comment may have been raised at a different one (the bot matches on the underlying problem, not severity). Full suppressed content is in this run's logs:"
-    echo ""
-    cat dropped-duplicates.md
-    echo ""
-    echo "</details>"
-  } >> body-final.md
-fi
-
-# Trusted footer (model and estimated cost), before the marker. A footer
-# problem must never stop the approval.
-bash "$(dirname "${BASH_SOURCE[0]}")/ai-review-footer.sh" >> body-final.md \
-  || echo "::warning::Could not add the model and cost footer."
-
-# Append the trusted calibration marker LAST (see the comment path).
-cat summary-marker.md >> body-final.md
+# Build the body: checklist, findings that are not shown inline (with the line
+# findings folded in if the inline review was rejected), already-raised
+# findings, details, footer, and the trusted calibration marker LAST.
+fold=false
+[ "$(cat inline-post-ok.txt)" = "false" ] && fold=true
+FOLD_INLINE="$fold" WITH_EXTRAS=true SHOW_TIP=false \
+  bash "$(dirname "${BASH_SOURCE[0]}")/ai-review-build-body.sh" > body-final.md
 
 # Note: an approval from the built-in GITHUB_TOKEN (github-actions[bot])
 # does NOT count toward required-reviewer branch protection — this is

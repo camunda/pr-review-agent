@@ -3,7 +3,11 @@
 # deterministic gate result and the confidence floor) and writes four files the
 # workflow's post step consumes — all four are required; a missing one aborts
 # posting:
-#   - body.md            the review body (verdict card + non-line findings)
+#   - body.md            the review body without the post-step extras, built by
+#                        ai-review-build-body.sh from the parts below
+#   - body-head.md, findings-other.md, findings-other-count, body-details.md
+#                        the parts: checklist, findings that are not tied to one
+#                        line (and their count), collapsed details
 #   - review.json        the GitHub Reviews API payload with the agent's
 #                        line-anchored findings as inline comments
 #   - inline-fallback.md the same inline findings rendered as markdown, used by
@@ -77,6 +81,22 @@ escalation_paths=${escalation_paths//<!--/<!-$zwsp-}
 [ "${#tnote}"    -gt 1000  ] && tnote="${tnote:0:1000} …(truncated)"
 [ "${#findings}" -gt 20000 ] && findings="${findings:0:20000}"$'\n\n'"…(findings truncated)"
 [ "${#escalation_paths}" -gt 1000 ] && escalation_paths="${escalation_paths:0:1000} …(truncated)"
+
+# findings_markdown holds the findings that are not tied to one line, and maybe a
+# "### Verification not performed" part. The findings get their own section above
+# the details (ai-review-build-body.sh); the verification part stays in the
+# details. findings-other-count counts the findings (paragraphs that start with a
+# severity code), for the section title.
+nl_findings=$(printf '%s\n' "$findings" \
+  | awk '/^#+[ \t]*Verification not performed/ { v = 1 } !v' | awk 'NF { p = 1 } p')
+verification=$(printf '%s\n' "$findings" \
+  | awk '/^#+[ \t]*Verification not performed/ { v = 1 } v')
+printf '%s' "$nl_findings" > findings-other.md
+[ -n "$nl_findings" ] && echo "" >> findings-other.md
+printf '%s' "$nl_findings" | jq -Rrs '
+  [splits("\n[ \t]*\n") | select(test("\\S"))
+   | select(test("^[^A-Za-z0-9]*?(👍|:\\+1:|❌|:x:|❓|:question:|🔧|:wrench:|💭|🙃)"))]
+  | length' > findings-other-count 2>/dev/null || echo 0 > findings-other-count
 
 case "$verdict" in AUTO_APPROVE|NEEDS_HUMAN) ;; *) verdict="NEEDS_HUMAN";; esac
 case "$esc"     in NONE|POLICY|FINDINGS|BOTH) ;; *) esc="POLICY";;        esac
@@ -404,6 +424,7 @@ if jq -c \
   --argjson gate "$gate_matches" \
   --argjson headings "$rubric_headings" \
   --argjson cap "$FIXABLE_SHOWN_CAP" \
+  --arg nlf "$nl_findings" \
   --slurpfile findings inline-open.json '
   def s: if type == "string" then . else "" end;
   def one_line: gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "");
@@ -470,18 +491,31 @@ if jq -c \
      then ["Confidence below the 0.85 approval threshold"] else [] end) as $conf_items
 
   # Open ❌/❓ findings: emoji, file:line and the first sentence. ❌ first.
-  | ($findings[0]
+  # Findings that are not tied to one line (findings_markdown) count too: each
+  # paragraph that starts with ❌ or ❓ is one item, without a file:line. That
+  # text is escaped already, so it is not escaped again.
+  | def first_sentence:
+      sub("^[^A-Za-z0-9`]*?(❌|:x:|❓|:question:)(\\*\\*|__)?\\s*"; "")
+      | split("\n") | map(select(test("\\S"))) | (.[0] // "") | one_line
+      | ((capture("^(?<s>.*?[.?!])(\\s|$)") | .s) // .)
+      | cut(200);
+    def emoji($c): if $c == ":x:" then "❌" elif $c == ":question:" then "❓" else $c end;
+    def blocker($c): $c == "❌" or $c == ":x:" or $c == "❓" or $c == ":question:";
+  ($findings[0]
      | map((lead) as $c
-           | select($c == "❌" or $c == ":x:" or $c == "❓" or $c == ":question:")
-           | (if $c == ":x:" then "❌" elif $c == ":question:" then "❓" else $c end) as $e
-           | (.body
-              | sub("^[^A-Za-z0-9`]*?(❌|:x:|❓|:question:)(\\*\\*|__)?\\s*"; "")
-              | split("\n") | map(select(test("\\S"))) | (.[0] // "") | one_line
-              | ((capture("^(?<s>.*?[.?!])(\\s|$)") | .s) // .)
-              | cut(200) | esc) as $sent
+           | select(blocker($c))
+           | emoji($c) as $e
+           | (.body | first_sentence | esc) as $sent
            | { rank: (if $e == "❌" then 0 else 1 end),
-               text: ($e + " " + ("\(.path):\(.line)" | code) + (if $sent == "" then "" else ": " + $sent end)) })
-     | sort_by(.rank) | map(.text)) as $finding_items
+               text: ($e + " " + ("\(.path):\(.line)" | code) + (if $sent == "" then "" else ": " + $sent end)) })) as $inline_items
+  | ([$nlf | splits("\n[ \t]*\n") | select(test("\\S"))]
+     | map({body: .} | (lead) as $c
+           | select(blocker($c))
+           | emoji($c) as $e
+           | (.body | first_sentence) as $sent
+           | select($sent != "")
+           | { rank: (if $e == "❌" then 0 else 1 end), text: ($e + " " + $sent) })) as $nl_items
+  | ($inline_items + $nl_items | sort_by(.rank) | map(.text)) as $finding_items
 
   # Fallback: the agent says NEEDS_HUMAN but named no structured blocker.
   # Use its escalation_paths, all as human items.
@@ -547,11 +581,10 @@ else
   blockers_attr=""
 fi
 
+: > body-head.md
+[ -n "$checklist_md" ] && printf '%s\n' "$checklist_md" > body-head.md
+
 {
-  if [ -n "$checklist_md" ]; then
-    printf '%s\n' "$checklist_md"
-    echo ""
-  fi
   echo "<details>"
   echo "<summary>Details — ${prefix}${verdict} · confidence ${confidence}</summary>"
   echo ""
@@ -570,13 +603,9 @@ fi
   [ -n "$gate_note" ] && echo "" && echo "$gate_note"
   [ -n "$conf_note" ] && echo "" && echo "$conf_note"
   [ -n "$approve_contradiction_note" ] && echo "" && echo "$approve_contradiction_note"
-  echo ""
-  echo "### Findings"
-  echo ""
-  if [ -n "$findings" ]; then
-    printf '%s\n' "$findings"
-  else
-    echo "_No findings that are not line-specific._"
+  if [ -n "$verification" ]; then
+    echo ""
+    printf '%s\n' "$verification"
   fi
   if [ "$inline_dropped" -gt 0 ]; then
     echo ""
@@ -586,7 +615,12 @@ fi
   echo "<sub>Automated review. The agent runs read-only; this verdict is applied by a separate non-AI job, and hard escalation paths are enforced deterministically. ${RUBRIC_REF:-Powered by \`pr-review-agent\`.}</sub>"
   echo ""
   echo "</details>"
-} > body.md
+} > body-details.md
+
+# body.md: the body without the extras that the post step adds (folded inline
+# findings, already-raised findings, tip, footer, marker). The fallback budget
+# below is derived from its size.
+FOLD_INLINE=false WITH_EXTRAS=false bash "$(dirname "${BASH_SOURCE[0]}")/ai-review-build-body.sh" > body.md
 
 # Own file (not appended to body.md) so the post step can emit it as the very
 # LAST line of the review body, after any folded-in fallback findings — keeping

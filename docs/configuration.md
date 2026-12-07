@@ -164,7 +164,7 @@ The workflow, not the agent, puts each item in a group. It uses the source of th
 | A rule in `escalation.rules` (or a built-in rule) that matched a changed file | Needs a human approval |
 | A rubric heading in the `## Escalate to human` section | Needs a human approval |
 | A rubric heading in the `## Auto-approve criteria` section | The author can fix it |
-| An open ❌ or ❓ inline finding | The author can fix it |
+| An open ❌ or ❓ finding, inline or not tied to a line | The author can fix it |
 | Confidence below 0.85, when the agent says what the author can do | The author can fix it |
 | Confidence below 0.85, without such an action | Needs a human approval |
 | Anything else, for example a heading that is not in the rubric | Needs a human approval |
@@ -193,6 +193,11 @@ under "needs a human approval".
   approval lists all of its files, so one reason is not listed twice.
 - The review does not check CI. One small line below the checklist says so, together
   with the shadow-mode note.
+- Below the checklist, each list of findings is its own collapsed section with a count
+  in its title: "💬 N findings not shown inline" (findings that are not tied to a line,
+  and line findings that GitHub did not accept as inline comments) and "♻️ N findings
+  already raised in an earlier review round". The collapsed details (reason, test
+  coverage, checks that were not done) come last.
 - The checklist is display only. It never changes the verdict.
 - The hidden marker at the end of the review comment counts the items:
   `<!-- ai-review verdict=... shadow=... blockers=human:N,fixable:M config=<name> -->`.
