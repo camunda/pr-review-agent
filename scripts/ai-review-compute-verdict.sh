@@ -19,7 +19,9 @@
 # from the gate step); RUBRIC_FILE (the rubric the agent was given, used only
 # to group the checklist items); RUBRIC_REF (trusted footer text naming the
 # rubric, from the central config); CONFIG_NAME (the team config's name, written
-# to the marker as `config=NAME` so each config can count its own reviews).
+# to the marker as `config=NAME` so each config can count its own reviews). OPT_IN_LABEL
+# (the opt-in label from the config, default `ai-review`) is named in the
+# checklist when only the author can fix the blockers.
 # Writes verdict/escalation_type to $GITHUB_OUTPUT.
 #
 # The checklist of blockers above the collapsed details is display only. It is
@@ -398,6 +400,7 @@ if jq -c \
   --argjson conf "$confidence" \
   --argjson conf_override "$conf_override" \
   --arg shadow "${SHADOW_MODE:-false}" \
+  --arg opt_in "${OPT_IN_LABEL:-ai-review}" \
   --argjson gate "$gate_matches" \
   --argjson headings "$rubric_headings" \
   --argjson cap "$FIXABLE_SHOWN_CAP" \
@@ -441,7 +444,15 @@ if jq -c \
          elif .kind == "confidence" then (if $low and .action != "" then "fixable" else "human" end)
          else "human" end) })) as $grouped
 
-  | ($gate | map((.reason | esc) + filelist(.files; .more))) as $gate_items
+  # A gate rule and a rubric heading often name the same reason. Leave out a
+  # gate item when a human rubric item lists every one of its files (and the
+  # gate list is complete): the rubric heading is the better name.
+  | ($grouped | map(select(.group == "human" and .kind == "rubric" and .rule != ""))) as $rubric_human
+  | ($gate
+     | map(. as $g
+           | select(($g.more // 0) > 0 or ($g.files | length) == 0
+                    or (any($rubric_human[]; .files as $af | all($g.files[]; . as $f | any($af[]; . == $f))) | not))
+           | (.reason | esc) + filelist(.files; .more))) as $gate_items
 
   | ($grouped | map(select(.group == "human")
        | (if .kind == "confidence" then "Confidence below the 0.85 approval threshold"
@@ -500,24 +511,35 @@ if jq -c \
         if $nh | not then ["🤖 **No blockers found.**"]
         elif ($human | length) > 0 then
           (if ($human | length) == 1
-           then ["🤖 **This PR needs a human approval.** Auto-approval is not possible because of: " + ($human[0] | sentence_end)]
-           else ["🤖 **This PR needs a human approval.** Auto-approval is not possible because of:", ""]
+           then ["🤖 **Needs a human approval because of:** " + ($human[0] | sentence_end)]
+           else ["🤖 **Needs a human approval because of:**", ""]
                 + ($human | map("- " + .)) end)
-          + (if ($fixable | length) > 0 then ["", "**Before the review:**", ""] + $checklist else [] end)
+          + (if ($fixable | length) > 0 then ["", "**Also fix:**", ""] + $checklist else [] end)
         else
-          ["🤖 **No rule blocks auto-approval.** Fix these items. The next review can then approve.", ""]
+          # No promise of an approval: the next review checks the whole PR again.
+          ["🤖 **Auto-approval is blocked by:**", ""]
           + $checklist
+          + ["", "No rule needs a human approval. To get a new review, push a commit or add the "
+                 + ($opt_in | code) + " label again. The new review checks the whole PR and can find new items."]
         end)
         + (if $fallback then ["", "_The reviewer did not list the blockers in detail._"] else [] end)
-        + (if $shadow == "true" then
-             ["", (if $nh then "Shadow mode: no approval is posted. This shows what auto-approval would need."
-                   else "Shadow mode: no approval is posted." end)]
-           else [] end)
-        + (if $nh then ["", "CI status is not checked by this review."] else [] end)
+        # One small status line instead of two paragraphs.
+        + ([ (if $shadow == "true" then "Shadow mode: nothing is approved." else empty end),
+             (if $nh then "This review does not check CI." else empty end) ]
+           | if length > 0 then ["", "<sub>" + join(" ") + "</sub>"] else [] end)
         | join("\n")) }
 ' ai-review/verdict.json > checklist.json; then
   checklist_md=$(jq -r '.md' checklist.json)
-  blockers_attr=" blockers=human:$(jq -r '.human' checklist.json),fixable:$(jq -r '.fixable' checklist.json)"
+  n_human=$(jq -r '.human' checklist.json)
+  blockers_attr=" blockers=human:${n_human},fixable:$(jq -r '.fixable' checklist.json)"
+  # The escalation_type value stays as it is (callers read it). Only its label
+  # changes when no item needs a human, so the details agree with the headline.
+  if [ "$verdict" = "NEEDS_HUMAN" ] && [ "$n_human" = "0" ]; then
+    case "$esc" in
+      POLICY) esc_label="POLICY — a rubric criterion is not met; no rule requires a human";;
+      BOTH)   esc_label="BOTH — a rubric criterion is not met AND the agent objects";;
+    esac
+  fi
 else
   # Display only: a checklist error must never stop the review from posting.
   echo "::warning::Could not build the checklist of blockers; posting the summary without it."
@@ -531,13 +553,17 @@ fi
     echo ""
   fi
   echo "<details>"
-  echo "<summary>🤖 AI review - ${prefix}${verdict} — confidence ${confidence} (click to expand)</summary>"
+  echo "<summary>Details — ${prefix}${verdict} · confidence ${confidence}</summary>"
   echo ""
   [ -n "$esc_label" ] && echo "- **Escalation type:** ${esc_label}"
-  if [ -n "$escalation_paths" ]; then
-    echo "- **Escalation paths:** ${escalation_paths}"
-  elif [ "$esc" = "POLICY" ] || [ "$esc" = "BOTH" ]; then
-    echo "- **Escalation paths:** _not supplied_"
+  # The checklist above already lists the escalation paths. Show them here only
+  # when there is no checklist.
+  if [ -z "$checklist_md" ]; then
+    if [ -n "$escalation_paths" ]; then
+      echo "- **Escalation paths:** ${escalation_paths}"
+    elif [ "$esc" = "POLICY" ] || [ "$esc" = "BOTH" ]; then
+      echo "- **Escalation paths:** _not supplied_"
+    fi
   fi
   echo "- **Reason:** ${reason}"
   echo "- **Test coverage:** ${tcov} — ${tnote}"
@@ -546,8 +572,6 @@ fi
   [ -n "$approve_contradiction_note" ] && echo "" && echo "$approve_contradiction_note"
   echo ""
   echo "### Findings"
-  echo ""
-  echo "> ℹ️ **How this review is laid out:** line-specific findings are posted as **inline review comments** in the *Files changed* tab where possible; any that could not be attached inline are included in this summary. Findings that are not tied to a single line are listed below."
   echo ""
   if [ -n "$findings" ]; then
     printf '%s\n' "$findings"

@@ -18,10 +18,11 @@ const COMPUTE = path.join(ROOT, 'scripts', 'ai-review-compute-verdict.sh');
 const DEFAULT_RUBRIC = path.join(ROOT, 'prompts', 'rubric-default.md');
 const ZWSP = '​';
 
-const HUMAN_HEADLINE = '**This PR needs a human approval.**';
-const FIXABLE_HEADLINE = '**No rule blocks auto-approval.**';
-const CI_LINE = 'CI status is not checked by this review.';
-const SHADOW_LINE = 'Shadow mode: no approval is posted. This shows what auto-approval would need.';
+const HUMAN_HEADLINE = '**Needs a human approval because of:**';
+const FIXABLE_HEADLINE = '**Auto-approval is blocked by:**';
+const CI_LINE = 'This review does not check CI.';
+const SHADOW_LINE = '<sub>Shadow mode: nothing is approved. This review does not check CI.</sub>';
+const RERUN_LINE = 'No rule needs a human approval. To get a new review, push a commit or add the `ai-review` label again. The new review checks the whole PR and can find new items.';
 const FALLBACK_NOTE = '_The reviewer did not list the blockers in detail._';
 
 const verdictJson = (overrides = {}) => ({
@@ -75,7 +76,7 @@ function compute(verdict, env = {}) {
 /** The human items: the inline headline item, or the bullets after the headline. */
 function humanItems(head) {
   const line = head.split('\n')[0];
-  const inline = line.match(/Auto-approval is not possible because of: (.+)$/);
+  const inline = line.match(/Needs a human approval because of:\*\* (.+)$/);
   if (inline) return [inline[1].replace(/\.$/, '')];
   const items = [];
   for (const l of head.split('\n').slice(2)) {
@@ -120,7 +121,7 @@ test('each item gets its group from its source, not from the agent', () => {
     'Persistent data',
   ]);
   assert.ok(!head.includes('DBA'), 'a human item names only the rule and the files');
-  assert.ok(head.includes('**Before the review:**'));
+  assert.ok(head.includes('**Also fix:**'));
   assert.deepStrictEqual(fixableItems(head), [
     'Add a line about your manual test (B — Well-tested features).',
     '❌ `src/A.java:7`: `foo` can be null here.',
@@ -175,15 +176,67 @@ test('the rubric sections match by their start, and a heading in a code fence do
   assert.deepStrictEqual(fixableItems(head), ['Only change docs (docs ONLY).']);
 });
 
-test('only fixable items: the headline says that no rule blocks auto-approval', () => {
+test('only fixable items: the headline names the blockers and promises no approval', () => {
   const { head, marker } = compute(verdictJson({
     escalation_type: 'FINDINGS',
     inline_findings: [finding('a.js', 1, '❌ Broken.')],
   }));
-  assert.ok(head.startsWith(`🤖 ${FIXABLE_HEADLINE} Fix these items. The next review can then approve.`));
+  assert.ok(head.startsWith(`🤖 ${FIXABLE_HEADLINE}\n\n- [ ] `));
   assert.deepStrictEqual(fixableItems(head), ['❌ `a.js:1`: Broken.']);
+  assert.ok(head.includes(RERUN_LINE), 'tells the author how to get a new review');
+  assert.ok(!head.includes('can then approve'));
   assert.ok(!head.includes(FALLBACK_NOTE), 'no fallback note when findings explain the verdict');
   assert.match(marker, / blockers=human:0,fixable:1 /);
+});
+
+test('the line about a new review names the opt-in label of the config', () => {
+  const { head } = compute(verdictJson({
+    blockers: [{ kind: 'rubric', rule: 'B — Well-tested features', files: [], action: 'Add a line.' }],
+  }), { OPT_IN_LABEL: 'review/ai' });
+  assert.ok(head.includes('push a commit or add the `review/ai` label again.'));
+});
+
+test('the escalation type label agrees with the headline when no item needs a human', () => {
+  const fixableOnly = verdictJson({
+    escalation_type: 'POLICY',
+    blockers: [{ kind: 'rubric', rule: 'B — Well-tested features', files: [], action: 'Add a line.' }],
+  });
+  let { body, outputs } = compute(fixableOnly);
+  assert.strictEqual(outputs.escalation_type, 'POLICY', 'the value stays the same');
+  assert.ok(body.includes('**Escalation type:** POLICY — a rubric criterion is not met; no rule requires a human'));
+
+  ({ body } = compute(verdictJson({ escalation_paths: ['x'] })));
+  assert.ok(body.includes('**Escalation type:** POLICY — a rubric rule requires a human; no quality objection'));
+});
+
+test('a gate rule is left out when a human rubric item lists all of its files', () => {
+  const { head, marker } = compute(verdictJson({
+    blockers: [{ kind: 'rubric', rule: 'Persistent data', files: ['restapi/db/V1.sql', 'restapi/Repo.java'], action: '' }],
+  }), {
+    GATE_ESCALATE: 'true',
+    GATE_REASON: 'db migration',
+    GATE_MATCH: 'restapi/db/V1.sql',
+    GATE_MATCHES: JSON.stringify([
+      { reason: 'db migration', files: ['restapi/db/V1.sql'], more: 0 },
+      // A file that no rubric item lists: kept.
+      { reason: 'repo config', files: ['AGENTS.md'], more: 0 },
+      // The gate list is cut, so not every file is known: kept.
+      { reason: 'big migration', files: ['restapi/db/V1.sql'], more: 3 },
+    ]),
+  });
+  assert.deepStrictEqual(humanItems(head), [
+    'repo config (`AGENTS.md`)',
+    'big migration (`restapi/db/V1.sql`, and 3 more)',
+    'Persistent data (`restapi/db/V1.sql`, `restapi/Repo.java`)',
+  ]);
+  assert.match(marker, / blockers=human:3,fixable:0 /);
+});
+
+test('the details have a short summary line and no repeated text', () => {
+  const { body } = compute(verdictJson({ escalation_paths: ['Persistent data'] }), { SHADOW_MODE: 'true' });
+  assert.ok(body.includes('<summary>Details — [SHADOW] NEEDS_HUMAN · confidence 0.9</summary>'));
+  assert.ok(!body.includes('How this review is laid out'));
+  assert.ok(!body.includes('**Escalation paths:**'), 'the checklist already lists them');
 });
 
 test('AUTO_APPROVE: no blockers, no checklist, and the blockers of the agent change nothing', () => {
@@ -198,9 +251,14 @@ test('AUTO_APPROVE: no blockers, no checklist, and the blockers of the agent cha
   assert.match(marker, /^<!-- ai-review verdict=AUTO_APPROVE escalation_type=NONE confidence=0.9 shadow=false blockers=human:0,fixable:0 config=team -->$/m);
 });
 
-test('shadow mode adds one line', () => {
+test('shadow mode and CI share one small status line', () => {
   assert.ok(compute(verdictJson({ escalation_paths: ['x'] }), { SHADOW_MODE: 'true' }).head.includes(SHADOW_LINE));
-  assert.ok(!compute(verdictJson({ escalation_paths: ['x'] })).head.includes('Shadow mode'));
+  const live = compute(verdictJson({ escalation_paths: ['x'] })).head;
+  assert.ok(!live.includes('Shadow mode'));
+  assert.ok(live.includes(`<sub>${CI_LINE}</sub>`));
+  const approve = compute(verdictJson({ verdict: 'AUTO_APPROVE', escalation_type: 'NONE' }), { SHADOW_MODE: 'true' }).head;
+  assert.ok(approve.includes('<sub>Shadow mode: nothing is approved.</sub>'));
+  assert.ok(!approve.includes(CI_LINE));
 });
 
 test('the checklist sits above the collapsed details', () => {
@@ -290,9 +348,7 @@ test('the gate lists every matched rule with its files', () => {
     'db migration (`restapi/db/V1.sql`, `restapi/db/V2.sql`, and 4 more)',
     'repo config (`AGENTS.md`)',
   ]);
-  assert.ok(body.includes(
-    '**Escalation paths:** gate: db migration (restapi/db/V1.sql, restapi/db/V2.sql, and 4 more);gate: repo config (AGENTS.md)',
-  ));
+  assert.ok(!body.includes('**Escalation paths:**'), 'the checklist lists the gate rules');
 });
 
 test('without a valid GATE_MATCHES the first gate match is still listed', () => {
@@ -304,7 +360,7 @@ test('without a valid GATE_MATCHES the first gate match is still listed', () => 
       GATE_MATCHES: matches,
     });
     assert.deepStrictEqual(humanItems(head), ['db migration (`restapi/db/V1.sql`)']);
-    assert.ok(body.includes('**Escalation paths:** gate: db migration (restapi/db/V1.sql)'));
+    assert.ok(!body.includes('**Escalation paths:**'), 'the checklist lists the gate rule');
   }
 });
 

@@ -306,14 +306,14 @@ test('the body-only retry still carries the checklist of blockers above the deta
   // A body.md as ai-review-compute-verdict.sh writes it: headline and checklist
   // first, then the collapsed details.
   const checklist =
-    '🤖 **This PR needs a human approval.** Auto-approval is not possible because of: db migration (\`restapi/db/V1.sql\`).\n\n' +
-    '**Before the review:**\n\n- [ ] ❓ \`src/Cache.java:42\`: May users wait?\n\nCI status is not checked by this review.\n\n';
-  const body = `${checklist}<details>\n<summary>🤖 AI review - NEEDS_HUMAN — confidence 0.90 (click to expand)</summary>\n\ndetail\n\n</details>\n`;
+    '🤖 **Needs a human approval because of:** db migration (\`restapi/db/V1.sql\`).\n\n' +
+    '**Also fix:**\n\n- [ ] ❓ \`src/Cache.java:42\`: May users wait?\n\n<sub>This review does not check CI.</sub>\n\n';
+  const body = `${checklist}<details>\n<summary>Details — NEEDS_HUMAN · confidence 0.90</summary>\n\ndetail\n\n</details>\n`;
   const { payloads } = postReview({ failOnComments: true, body });
   assert.strictEqual(payloads.length, 2);
   const fallback = payloads[1];
   assert.ok(fallback.body.startsWith(checklist), 'the retry body starts with the checklist');
-  assert.ok(fallback.body.indexOf('**Before the review:**') < fallback.body.indexOf('<details>'));
+  assert.ok(fallback.body.indexOf('**Also fix:**') < fallback.body.indexOf('<details>'));
   assert.ok(fallback.body.includes('a folded finding'), 'the folded findings are still added');
   assert.match(lastLine(fallback.body), /^<!-- ai-review verdict=.* -->$/, 'marker stays last');
 });

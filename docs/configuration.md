@@ -153,8 +153,8 @@ checklist of what blocks auto-approval follows. The details stay collapsed below
 
 | Case | Headline |
 | --- | --- |
-| At least one item needs a human approval | **This PR needs a human approval.** Auto-approval is not possible because of: … |
-| Only items that the author can fix | **No rule blocks auto-approval.** Fix these items. The next review can then approve. |
+| At least one item needs a human approval | **Needs a human approval because of:** …, then **Also fix:** for the items that the author can fix |
+| Only items that the author can fix | **Auto-approval is blocked by:** …, then how to get a new review |
 | AUTO_APPROVE | **No blockers found.** |
 
 The workflow, not the agent, puts each item in a group. It uses the source of the item:
@@ -184,7 +184,15 @@ under "needs a human approval".
   whom to ask: your CODEOWNERS file requests the reviewers.
 - The checklist shows every item that needs a human approval, and at most 10 items that
   the author can fix.
-- The review does not check CI. The checklist says so in one fixed line.
+- When only the author can fix the items, the checklist says how to get a new review:
+  push a commit or add the opt-in label (`triggers.opt_in_label`) again. Editing the PR
+  description does not start a review, because the example callers do not listen to the
+  `edited` event. The headline does not promise an approval: the new review checks the
+  whole PR and can find new items.
+- A gate rule is left out of the checklist when a rubric item that needs a human
+  approval lists all of its files, so one reason is not listed twice.
+- The review does not check CI. One small line below the checklist says so, together
+  with the shadow-mode note.
 - The checklist is display only. It never changes the verdict.
 - The hidden marker at the end of the review comment counts the items:
   `<!-- ai-review verdict=... shadow=... blockers=human:N,fixable:M config=<name> -->`.

@@ -654,6 +654,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           RUBRIC_REF: ${{ needs.config.outputs.rubric_ref }}
           CONFIG_NAME: ${{ inputs.config }}
+          OPT_IN_LABEL: ${{ needs.config.outputs.opt_in_label }}
         run: bash .pr-review-agent/scripts/ai-review-compute-verdict.sh
 
       - name: Post review (shadow mode, or any NEEDS_HUMAN)
