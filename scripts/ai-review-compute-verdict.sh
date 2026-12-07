@@ -85,8 +85,9 @@ escalation_paths=${escalation_paths//<!--/<!-$zwsp-}
 # findings_markdown holds the findings that are not tied to one line, and maybe a
 # "### Verification not performed" part. The findings get their own section above
 # the details (ai-review-build-body.sh); the verification part stays in the
-# details. findings-other-count counts the findings (paragraphs that start with a
-# severity code), for the section title.
+# details. findings-other-count counts the findings, for the section title. A
+# finding starts after a blank line, or at a line (or list item) that starts with
+# a severity code: the prompt does not ask for blank lines between findings.
 nl_findings=$(printf '%s\n' "$findings" \
   | awk '/^#+[ \t]*Verification not performed/ { v = 1 } !v' | awk 'NF { p = 1 } p')
 verification=$(printf '%s\n' "$findings" \
@@ -94,7 +95,7 @@ verification=$(printf '%s\n' "$findings" \
 printf '%s' "$nl_findings" > findings-other.md
 [ -n "$nl_findings" ] && echo "" >> findings-other.md
 printf '%s' "$nl_findings" | jq -Rrs '
-  [splits("\n[ \t]*\n") | select(test("\\S"))
+  [gsub("\n(?=[ \t]*(?:(?:[-*+]|[0-9]+[.)])[ \t]+)?(?:\\*\\*|__)?(?:👍|:\\+1:|❌|:x:|❓|:question:|🔧|:wrench:|💭|🙃))"; "\n\n") | splits("\n[ \t]*\n") | select(test("\\S"))
    | select(test("^[^A-Za-z0-9]*?(👍|:\\+1:|❌|:x:|❓|:question:|🔧|:wrench:|💭|🙃)"))]
   | length' > findings-other-count 2>/dev/null || echo 0 > findings-other-count
 
@@ -143,10 +144,13 @@ if [ "$GATE_ESCALATE" = "true" ]; then
   # first match only, as before.
   gate_matches=$(printf '%s' "${GATE_MATCHES:-}" | jq -c '
     if type == "array" then . else [] end
-    | map(select(type == "object" and (.reason | type) == "string")
-          | { reason: .reason,
-              files: ((if (.files | type) == "array" then .files else [] end) | map(select(type == "string"))),
-              more: (if (.more | type) == "number" then (.more | floor) else 0 end) })
+    | def cut: if length > 200 then .[0:200] + "…" else . end;
+      map(select(type == "object" and (.reason | type) == "string")
+          # Bounded like the agent blockers: file names come from the PR.
+          | ((if (.files | type) == "array" then .files else [] end) | map(select(type == "string"))) as $f
+          | { reason: (.reason | cut),
+              files: ($f[0:5] | map(cut)),
+              more: ((if (.more | type) == "number" then (.more | floor) else 0 end) + ([($f | length) - 5, 0] | max)) })
   ' 2>/dev/null) || gate_matches='[]'
   if [ -z "$gate_matches" ] || [ "$gate_matches" = "[]" ]; then
     gate_matches=$(jq -cn --arg r "$GATE_REASON" --arg m "$GATE_MATCH" \
@@ -524,7 +528,8 @@ if jq -c \
 
   # Open ❌ (and ❓) findings, counted by where they are: inline comments, or
   # findings that are not tied to one line (findings_markdown). There each
-  # paragraph that starts with ❌ or ❓ (and has text after it) is one finding.
+  # block that starts with ❌ or ❓ (and has text after it) is one finding. A block
+  # ends at a blank line or before a line (or list item) with a severity code.
   # The checklist does not repeat their text: it points to them.
   | def has_text:
       sub("^[^A-Za-z0-9`]*?(❌|:x:|❓|:question:)(\\*\\*|__)?\\s*"; "") | test("\\S");
@@ -535,7 +540,7 @@ if jq -c \
            | select(blocker($c))
            | emoji($c) as $e
            | { rank: (if $e == "❌" then 0 else 1 end), e: $e, src: "inline" })) as $inline_items
-  | ([$nlf | splits("\n[ \t]*\n") | select(test("\\S"))]
+  | ([$nlf | gsub("\n(?=[ \t]*(?:(?:[-*+]|[0-9]+[.)])[ \t]+)?(?:\\*\\*|__)?(?:👍|:\\+1:|❌|:x:|❓|:question:|🔧|:wrench:|💭|🙃))"; "\n\n") | splits("\n[ \t]*\n") | select(test("\\S"))]
      | map({body: .} | (lead) as $c
            | select(blocker($c))
            | emoji($c) as $e
@@ -569,7 +574,9 @@ if jq -c \
   # Every human item comes from a review rule (an escalation rule or a heading in
   # the rubric "## Escalate to human" section). Then the headline says so, and
   # that there is nothing to fix for these items.
+  # A gate error (gate.sh failed closed) is no rule either.
   | (($h0 | length) > 0 and ($conf_items | length) == 0 and ($fallback | not)
+     and (any($gate[]; .reason == "gate error") | not)
      and all($grouped[] | select(.group == "human");
              .kind == "rubric" and .rule != "" and escalate_rule(.rule))) as $rules_only
 

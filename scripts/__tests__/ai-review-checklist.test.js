@@ -538,3 +538,44 @@ test('low confidence is a human item, also when the agent itself said NEEDS_HUMA
   })).head;
   assert.ok(own.startsWith(`🤖 ${FIXABLE_HEADLINE}`));
 });
+
+test('gate rules are bounded like agent blockers: long file names and many files', () => {
+  const gate = Array.from({ length: 10 }, (_, i) => ({
+    reason: `rule ${i}`,
+    files: Array.from({ length: 7 }, (_, j) => `${i}-${j}-${'p'.repeat(1500)}`),
+    more: 1,
+  }));
+  const { body, head } = compute(verdictJson(), {
+    GATE_ESCALATE: 'true',
+    GATE_REASON: 'rule 0',
+    GATE_MATCH: 'x',
+    GATE_MATCHES: JSON.stringify(gate),
+  });
+  assert.ok(body.length < 40000, `body has ${body.length} characters`);
+  const first = humanItems(head)[0];
+  assert.strictEqual((first.match(/`/g) || []).length, 10, 'at most 5 files are shown');
+  assert.match(first, /…`, and 3 more\)$/, 'file names are cut, and the rest are counted');
+});
+
+test('findings in a compact list are separate findings', () => {
+  const { head, body, marker } = compute(verdictJson({
+    escalation_type: 'FINDINGS',
+    findings_markdown: '- 🔧 Rename this.\n- ❌ The endpoint always returns 404.\n  More text.',
+  }));
+  assert.ok(head.startsWith(`🤖 ${FIXABLE_HEADLINE}`));
+  assert.deepStrictEqual(fixableItems(head), ['Fix the 1 ❌ finding (see “💬 findings not shown inline”).']);
+  assert.ok(body.includes('<summary>💬 2 findings not shown inline</summary>'));
+  assert.ok(!head.includes(FALLBACK_NOTE));
+  assert.match(marker, / blockers=human:0,fixable:1 /);
+});
+
+test('a gate error is no review rule', () => {
+  const { head } = compute(verdictJson(), {
+    GATE_ESCALATE: 'true',
+    GATE_REASON: 'gate error',
+    GATE_MATCH: '',
+    GATE_MATCHES: JSON.stringify([{ reason: 'gate error', files: [], more: 0 }]),
+  });
+  assert.ok(head.startsWith(`🤖 ${HUMAN_HEADLINE} gate error.`));
+  assert.ok(!head.includes('review rules'));
+});
