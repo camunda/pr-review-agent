@@ -97,13 +97,6 @@ flowchart LR
     hide a secret. The review
     job starts with an empty `ai-review/` directory, so the PR cannot place entries
     there.
-11. **On public repositories, the review job can reach only an allowlist of hosts.**
-    `step-security/harden-runner` blocks all other egress for the whole job (it starts
-    at job start) and disables `sudo`, so the firewall cannot be removed. The list
-    includes Camunda Vault, which the job needs only to unwrap the key; the job holds
-    no Vault credential (guarantee 8). The review job runs on
-    `ubuntu-latest`, because harden-runner does not work on `ubuntu-slim` or self-hosted
-    runners. Private repositories are not filtered: harden-runner needs a paid plan there.
 
 ## Public repositories
 
@@ -113,10 +106,11 @@ limits who can open a reviewed PR, but not who can write text that the agent rea
 Shadow mode does not reduce this risk: the leak needs no approval.
 
 The goal of an injected agent is the Anthropic key. Guarantee 9 removes the known ways
-to run commands or to write files outside `ai-review/`. Guarantee 11 stops the key from
-being sent to an outside host if the agent still finds a way to run code. Guarantee 10
-stops a literal key in the agent's text from being posted on the PR. Guarantee 8 keeps
-the team's Vault role and OIDC access out of reach in any case.
+to run commands or to write files outside `ai-review/`. Guarantee 10 stops a literal key
+in the agent's text from being posted on the PR. Guarantee 8 keeps the team's Vault role
+and OIDC access out of reach in any case. The review job does not filter network egress,
+so an agent that still finds a way to run code can send the key to any host (see
+*No egress filtering* below).
 
 ## Residual risks
 
@@ -136,15 +130,17 @@ the team's Vault role and OIDC access out of reach in any case.
 - **Encoded secrets in posted text.** Masking finds literal values and known token
   shapes. It does **not** find a secret that a hijacked agent encodes (base64, hex, …)
   into `verdict.json`, which `decide` then posts on the PR — publicly, on a public
-  repository. The egress allowlist covers outbound traffic, not text posted on the PR.
+  repository.
   Mitigation: one Anthropic key per team, with a spend cap, that the team can rotate.
-- **The egress allowlist includes GitHub, Azure blob storage and Camunda Vault** (`github.com`,
-  `api.github.com`, `*.blob.core.windows.net`, `vault.int.camunda.com`), because the job
-  needs them. An agent that runs code could send data there with credentials of its own. Guarantee 9 is what
-  stops the agent from running code.
+- **No egress filtering.** The review job can reach any host. An agent that runs code
+  can send the Anthropic key out of the runner. Guarantee 9 is what stops the agent
+  from running code. Earlier versions used `step-security/harden-runner` as an egress
+  firewall on public repositories. It was removed because it is a third-party action
+  that runs as root in the job that holds the key, and it had no security review of its
+  own. Mitigation: one Anthropic key per team, with a spend cap, that the team can rotate.
 - **Runner compromise.** The tool rules (guarantee 9) are **not a sandbox**: a bug in
   Claude Code's rule matching or a new `gh` feature could still let the agent run
-  commands, and hosted runners give passwordless sudo (on private repositories). A
+  commands, and hosted runners give passwordless sudo. A
   successfully injected agent should be treated as
   owning the review VM. That exposes what the review job already holds: the Anthropic
   key, which the agent process has anyway, and a read-only `GITHUB_TOKEN`. No broader
