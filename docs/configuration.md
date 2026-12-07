@@ -146,6 +146,72 @@ and the estimated cost of the review, just above the hidden calibration marker:
   are untrusted ([security model](security-model.md)). The `decide` job drops a model
   that does not match the `agent.model` pattern, and a cost that is not a plain number.
 
+### Checklist of blockers and the rubric headings
+
+Every review comment starts with a headline. When the verdict is NEEDS_HUMAN, a
+checklist of what blocks auto-approval follows. The details stay collapsed below it.
+
+| Case | Headline |
+| --- | --- |
+| At least one item needs a human approval, and every such item is a review rule (a rule in `escalation.rules`, a built-in rule, or a heading in `## Escalate to human`) | **Needs a human approval.** The team’s review rules always send changes in these areas to a human. There is nothing to fix for them: …, then the same line about ❌ findings as in the next row |
+| At least one item needs a human approval (other cases, for example low confidence) | **Needs a human approval because of:** …, then one line with the number of ❌ findings to fix before the human review. Rubric criteria for auto-approval are not shown: they do not matter when a human must approve. |
+| Only items that the author can fix | **Auto-approval is blocked by:** …, then how to get a new review |
+| AUTO_APPROVE | **No blockers found.** |
+
+The workflow, not the agent, puts each item in a group. It uses the source of the item:
+
+| Source | Group |
+| --- | --- |
+| A rule in `escalation.rules` (or a built-in rule) that matched a changed file | Needs a human approval |
+| A rubric heading in the `## Escalate to human` section | Needs a human approval |
+| A rubric heading in the `## Auto-approve criteria` section | The author can fix it |
+| An open ❌ finding, inline or not tied to a line | The author can fix it |
+| An open ❓ finding | Not listed: a question does not block auto-approval. Only when the agent escalated for `FINDINGS` and wrote no ❌ finding are its ❓ findings listed as items the author can fix |
+| Confidence below 0.85, when the agent says what the author can do | The author can fix it |
+| Confidence below 0.85, without such an action | Needs a human approval |
+| Anything else, for example a heading that is not in the rubric | Needs a human approval |
+
+To make the groups work, your rubric must have these two `##` section headings. Put
+each rule or criterion below them as a `###` (or deeper) heading:
+
+- `## Escalate to human`
+- `## Auto-approve criteria`
+
+A section heading matches by its start, so `## Escalate to human (never auto-approve)`
+also counts. The default rubric (`prompts/rubric-default.md`) uses both headings. A
+rubric without them still works, but the checklist then lists all of its rubric items
+under "needs a human approval".
+
+- Items that need a human approval name only the rule and the files. They do not say
+  whom to ask: your CODEOWNERS file requests the reviewers.
+- Each list shows at most 10 items. The rest are in a collapsed "…and N more" section
+  below the list, up to 6,000 characters, so a long list cannot push the review over
+  GitHub's 65,536-character limit. What does not fit there is counted.
+- Confidence below 0.85 is listed as an item that needs a human approval, also when
+  the agent itself returned NEEDS_HUMAN, unless a confidence blocker from the agent
+  already explains it.
+- The ❌ findings get one item that points to them, for example "Fix the 3 ❌ findings
+  (2 in the comments below, 1 in “💬 findings not shown inline”)." The checklist does
+  not repeat their text, because the inline comments and the 💬 section show it. Each
+  rubric criterion keeps its own item. The marker still counts every finding.
+- When only the author can fix the items, the checklist says how to get a new review:
+  push a commit or add the opt-in label (`triggers.opt_in_label`) again. Editing the PR
+  description does not start a review, because the example callers do not listen to the
+  `edited` event. The headline does not promise an approval: the new review checks the
+  whole PR and can find new items.
+- A gate rule is left out of the checklist when a rubric item that needs a human
+  approval lists all of its files, so one reason is not listed twice.
+- The review does not check CI. One small line below the checklist says so, together
+  with the shadow-mode note.
+- Below the checklist, each list of findings is its own collapsed section with a count
+  in its title: "💬 N findings not shown inline" (findings that are not tied to a line,
+  and line findings that GitHub did not accept as inline comments) and "♻️ N findings
+  already raised in an earlier review round". The collapsed details (reason, test
+  coverage, checks that were not done) come last.
+- The checklist is display only. It never changes the verdict.
+- The hidden marker at the end of the review comment counts the items:
+  `<!-- ai-review verdict=... shadow=... blockers=human:N,fixable:M config=<name> -->`.
+
 ### Capping automatic reviews
 
 A review runs on every push, so a coding agent that fixes each finding and pushes again
@@ -203,7 +269,8 @@ Patterns use bash glob matching against the repo-relative path of every changed 
   `auth/*` as well if you need the root.
 - `?` and `[abc]` work as usual. Brace expansion (`{a,b}`) is **not** supported. List
   each pattern separately.
-- Rules are checked in order and the first match wins (its `reason` is shown).
+- Every rule is checked. The review summary lists each matched rule by its `reason`,
+  with up to 5 matched files per rule.
 
 Every team also gets these **built-in rules**, checked before team rules. They cannot
 be removed:

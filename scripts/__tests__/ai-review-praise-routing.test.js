@@ -176,10 +176,8 @@ test('an all-praise review yields an empty inline payload and no summary praise'
   );
   assert.strictEqual(review.comments.length, 0, 'no inline comments when all findings are praise');
   assert.strictEqual(fallback.trim(), '', 'empty inline fallback when all findings are praise');
-  assert.ok(
-    body.includes('_No findings that are not line-specific._'),
-    'summary shows no findings when everything was praise',
-  );
+  assert.ok(!body.includes('not shown inline'), 'summary shows no findings section when everything was praise');
+  assert.ok(!body.includes('👍'), 'no praise in the summary');
 });
 
 test('actionable findings without praise are unaffected', () => {

@@ -61,25 +61,44 @@ function compute(verdict, env = {}) {
   };
 }
 
-test('summary detail is folded into a single collapsed <details>', () => {
+test('the details are one collapsed <details>, after the findings that are not shown inline', () => {
   const { body } = compute(baseVerdict());
 
-  assert.strictEqual((body.match(/<details>/g) || []).length, 1, 'exactly one <details>');
-  assert.strictEqual((body.match(/<\/details>/g) || []).length, 1, 'exactly one </details>');
+  assert.strictEqual((body.match(/<details>/g) || []).length, 2, 'the findings section and the details');
+  assert.strictEqual((body.match(/<\/details>/g) || []).length, 2);
 
-  // The verdict is visible in the always-shown <summary> line (before the block
-  // is clicked open), i.e. between <details> and </summary>.
-  const headlineIdx = body.indexOf('NEEDS_HUMAN');
-  const detailsIdx = body.indexOf('<details>');
-  const summaryEndIdx = body.indexOf('</summary>');
-  assert.ok(headlineIdx > detailsIdx && headlineIdx < summaryEndIdx,
-    'verdict appears in the visible <summary> line');
+  // Findings that are not tied to a line have their own section, above the details.
+  const findingsIdx = body.indexOf('<summary>💬 Findings that are not shown inline</summary>');
+  const detailsIdx = body.indexOf('<summary>Details — ');
+  assert.ok(findingsIdx >= 0, 'the findings section is there');
+  assert.ok(findingsIdx < detailsIdx, 'the findings come before the details');
+  const findings = body.slice(findingsIdx, body.indexOf('</details>', findingsIdx));
+  assert.ok(findings.includes('A non-line finding.'));
+
+  // The verdict is visible in the always-shown <summary> line of the details.
+  const summaryLine = body.slice(detailsIdx, body.indexOf('</summary>', detailsIdx));
+  assert.ok(summaryLine.includes('NEEDS_HUMAN'), 'verdict appears in the visible <summary> line');
 
   // The bulky detail lives INSIDE the collapsed block.
-  const inside = body.slice(detailsIdx, body.indexOf('</details>'));
-  assert.ok(inside.includes('### Findings'), 'findings are inside the collapsed block');
-  assert.ok(inside.includes('A non-line finding.'), 'finding text is inside the collapsed block');
+  const inside = body.slice(detailsIdx, body.indexOf('</details>', detailsIdx));
   assert.ok(inside.includes('**Reason:**'), 'reason is inside the collapsed block');
+  assert.ok(!inside.includes('A non-line finding.'), 'the findings are not repeated in the details');
+});
+
+test('without findings that are not tied to a line there is no findings section', () => {
+  const { body } = compute(baseVerdict({ findings_markdown: '' }));
+  assert.strictEqual((body.match(/<details>/g) || []).length, 1, 'only the details');
+  assert.ok(!body.includes('not shown inline'));
+});
+
+test('"Verification not performed" stays in the details, and the findings are counted', () => {
+  const { body } = compute(baseVerdict({
+    findings_markdown: '🔧 Rename it.\n\n💭 A thought.\n\n### Verification not performed\n- Tests were not run.',
+  }));
+  assert.ok(body.includes('<summary>💬 2 findings not shown inline</summary>'));
+  const details = body.slice(body.indexOf('<summary>Details — '));
+  assert.ok(details.includes('### Verification not performed\n- Tests were not run.'));
+  assert.ok(!body.slice(0, body.indexOf('<summary>Details — ')).includes('Verification not performed'));
 });
 
 test('the trusted marker stays out of body.md so the post step keeps it last', () => {
@@ -101,21 +120,25 @@ test('anti-injection neutralisation still holds inside the collapsed block', () 
 
 // The marker is machine-read: the usage report parses verdict, escalation_type,
 // confidence and shadow by name, and the review cap counts reviews per config.
-// `config=` is appended LAST so those parsers keep working.
+// `blockers=` follows `shadow=` and `config=` is appended LAST, so those
+// parsers keep working.
 test('the marker carries the config name as its last attribute', () => {
   const { marker } = compute(baseVerdict(), { CONFIG_NAME: 'operate-admin' });
   assert.strictEqual(
     marker,
-    '<!-- ai-review verdict=NEEDS_HUMAN escalation_type=POLICY confidence=0.90 shadow=true config=operate-admin -->\n',
+    '<!-- ai-review verdict=NEEDS_HUMAN escalation_type=POLICY confidence=0.90 shadow=true blockers=human:1,fixable:0 config=operate-admin -->\n',
   );
   // The pre-config attributes still parse with the regex an older consumer uses.
   const m = marker.match(/^<!-- ai-review verdict=(\S+) escalation_type=(\S+) confidence=(\S+) shadow=(\S+)(?: .*)? -->$/m);
   assert.deepStrictEqual(m.slice(1), ['NEEDS_HUMAN', 'POLICY', '0.90', 'true']);
+  // The review cap reads config= as the last attribute.
+  assert.match(marker, / config=operate-admin -->$/m);
+  assert.ok(marker.indexOf(' blockers=') < marker.indexOf(' config='), 'blockers= comes before config=');
 });
 
-test('without a config name the marker keeps its previous format', () => {
+test('without a config name the marker ends with the blockers counts', () => {
   const { marker } = compute(baseVerdict(), { CONFIG_NAME: '' });
-  assert.strictEqual(marker, '<!-- ai-review verdict=NEEDS_HUMAN escalation_type=POLICY confidence=0.90 shadow=true -->\n');
+  assert.strictEqual(marker, '<!-- ai-review verdict=NEEDS_HUMAN escalation_type=POLICY confidence=0.90 shadow=true blockers=human:1,fixable:0 -->\n');
 });
 
 test('a config name that is not a valid config name never reaches the marker', () => {

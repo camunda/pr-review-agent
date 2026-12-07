@@ -31,7 +31,8 @@ Read each changed file in full to understand what was there before and what the 
 
 Read `.policy/rubric.md`. Apply it strictly. If ANY escalation
 criterion matches, the verdict is NEEDS_HUMAN. List every matching
-criterion in `escalation_paths`.
+criterion in `escalation_paths`, and list each rubric heading that blocks
+auto-approval in `blockers` (see Step 5).
 
 ## Step 3 — Verify test coverage
 
@@ -223,6 +224,14 @@ Write `ai-review/verdict.json` (relative to the repository root) with exactly:
   "verdict": "AUTO_APPROVE | NEEDS_HUMAN",
   "escalation_type": "NONE | POLICY | FINDINGS | BOTH",
   "escalation_paths": ["each matching rubric criterion; [] for AUTO_APPROVE"],
+  "blockers": [
+    {
+      "kind": "rubric",
+      "rule": "Persistent data",
+      "files": ["restapi/db/V12__add_column.sql"],
+      "action": "One plain sentence that tells the author what to do."
+    }
+  ],
   "confidence": 0.0,
   "reason": "one sentence — why all criteria pass (AUTO_APPROVE) or why the PR needs human review",
   "test_coverage": "PASS | NEEDS_IMPROVEMENT | MISSING",
@@ -252,6 +261,37 @@ Write `ai-review/verdict.json` (relative to the repository root) with exactly:
   "findings_markdown": "findings not tied to one line, formatted with the severity codes from Step 4. Do not add a top-level '### Findings' heading. May be empty."
 }
 ```
+
+### Rules for `blockers[]`
+
+The workflow shows the author a checklist of what blocks auto-approval. It
+builds that checklist from `blockers[]`, the escalation gate and your ❌
+findings. The workflow, not you, decides which items need a human approval and
+which items the author can fix: it reads the rubric section that each `rule`
+is in.
+
+- For AUTO_APPROVE, use `"blockers": []`.
+- For NEEDS_HUMAN, add one entry for each rubric heading that blocks
+  auto-approval:
+  - each escalation rule that applies;
+  - when the PR fits no auto-approve criterion, the criterion that is closest
+    to a match, with the `action` that would make the PR fit it (for example,
+    a missing line in the PR description about a manual test).
+- `kind`: `"rubric"` for a rubric heading. `"confidence"` when your
+  confidence is below the approval threshold. Use no other value.
+- `rule`: the exact text of the rubric heading (`###` or `##`), without the
+  `#` marks, for example `"Persistent data"`. For `kind: "confidence"`, use
+  `"Confidence threshold"`.
+- `files`: the changed files that the rule applies to. Use `[]` when the rule
+  is not about files.
+- `action`: one short, plain sentence that tells the author what to change in
+  the PR or in its description. Write it for a reader who is not an expert.
+  Do not say whom to ask for a review. For `kind: "confidence"`, write an
+  `action` only when the author can remove your doubt (for example, by
+  explaining a design choice in the PR description). Otherwise use `""`.
+- Do NOT add your ❌ or ❓ findings to `blockers`. The workflow adds them.
+- Do NOT add CI status. The review does not check CI.
+- Keep `escalation_paths` consistent with `blockers`: it names the same rules.
 
 ### How to split findings between the two fields
 

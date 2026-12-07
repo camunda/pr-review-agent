@@ -13,8 +13,8 @@
 # To guarantee the summary always lands, a rejected combined review is retried as
 # a body-only review with the findings folded into the body (see build_body).
 #
-# Expects: PR, GITHUB_REPOSITORY, SHADOW_MODE, VERDICT env vars, plus body.md,
-# summary-marker.md, review.json and inline-fallback.md in the working directory
+# Expects: PR, GITHUB_REPOSITORY, SHADOW_MODE, VERDICT env vars, plus review.json
+# and the body parts that ai-review-build-body.sh reads, in the working directory
 # (all produced by ai-review-compute-verdict.sh). AI_REVIEW_LABEL_PRESENT
 # ("true"/"false") is optional; when not "true" a tip about the opt-in label
 # (OPT_IN_LABEL, default `ai-review`) is appended so authors who did not request one learn they can — and
@@ -33,71 +33,11 @@ needs_human_label="${NEEDS_HUMAN_LABEL-review/needs-human}"
 # it). $1 = "true" to fold the line-anchored findings into the body — used only
 # on the body-only retry, when they could not be posted as inline comments.
 build_body() {
-  cp body.md body-final.md
-
-  if [ "$1" = "true" ] && [ -s inline-fallback.md ]; then
-    {
-      echo ""
-      echo "---"
-      echo ""
-      echo "<details>"
-      echo "<summary>⚠️ Some finding(s) that couldn't be posted inline (click to expand)</summary>"
-      echo ""
-      echo "> These line-specific findings could not be posted as inline comments (a line outside the diff), so they are listed here instead:"
-      echo ""
-      cat inline-fallback.md
-      echo ""
-      echo "</details>"
-    } >> body-final.md
-  fi
-
-  # LLM FILTER PASS (dedup): findings the bot already raised inline in an earlier
-  # round were dropped from the inline set by compute-verdict, so they are not
-  # re-posted as fresh threads. Collapse them here into a summary section with
-  # compact links to the original threads. Full suppressed content is written to
-  # the workflow logs by compute-verdict. dropped-duplicates.md is
-  # pre-escaped and count-bounded by compute-verdict; it is absent/empty when
-  # nothing was de-duplicated.
-  if [ -s dropped-duplicates.md ]; then
-    {
-      echo ""
-      echo "---"
-      echo ""
-      echo "<details>"
-      echo "<summary>♻️ Finding(s) already raised in an earlier review round (click to expand)</summary>"
-      echo ""
-      echo "> These findings duplicate comments already posted on this PR, so they were not re-posted inline. The emoji is **this round's** severity; the linked earlier comment may have been raised at a different one (the bot matches on the underlying problem, not severity). Full suppressed content is in this run's logs:"
-      echo ""
-      cat dropped-duplicates.md
-      echo ""
-      echo "</details>"
-    } >> body-final.md
-  fi
-
-  # Tip for authors who did NOT request a review via the label. Placed before the
-  # calibration marker so the trusted marker still ends the body. Shown only when
-  # the `ai-review` label is absent (present => they already know).
-  if [ "${AI_REVIEW_LABEL_PRESENT:-false}" != "true" ]; then
-    {
-      echo ""
-      echo "---"
-      echo ""
-      echo "<details>"
-      echo "<summary>ℹ️ Tip: request an AI review yourself with the \`${opt_in_label}\` label</summary>"
-      echo ""
-      echo "> [!TIP]"
-      echo "> You can request this AI review yourself with the \`${opt_in_label}\` label. It is especially useful on a **draft** PR — the bot reviews it (and re-reviews on every push) so you can address its findings **before** marking the PR ready and requesting human review."
-      echo ""
-      echo "</details>"
-    } >> body-final.md
-  fi
-
-  # Trusted footer (model and estimated cost), before the marker. A footer
-  # problem must never stop the review from being posted.
-  bash "$(dirname "${BASH_SOURCE[0]}")/ai-review-footer.sh" >> body-final.md \
-    || echo "::warning::Could not add the model and cost footer."
-
-  cat summary-marker.md >> body-final.md
+  local tip=false
+  # The tip is shown only when the label is absent (present => they already know).
+  [ "${AI_REVIEW_LABEL_PRESENT:-false}" != "true" ] && tip=true
+  FOLD_INLINE="$1" WITH_EXTRAS=true SHOW_TIP="$tip" OPT_IN_LABEL="$opt_in_label" \
+    bash "$(dirname "${BASH_SOURCE[0]}")/ai-review-build-body.sh" > body-final.md
 }
 
 reviews_url="repos/${GITHUB_REPOSITORY}/pulls/${PR}/reviews"

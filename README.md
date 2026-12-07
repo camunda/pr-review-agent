@@ -70,6 +70,7 @@ summary. When the team enables live mode, that job can also approve the PR.
 | `ai-review-mask-session.sh` | review | Removes secrets from the agent transcript, verdict and dedup files before upload |
 | `gate.sh` | decide | Deterministic escalation from the changed-file list |
 | `ai-review-compute-verdict.sh` | decide | Combines the agent verdict, gate result and confidence floor, and builds the review payloads |
+| `ai-review-build-body.sh` | decide | Puts the review body together: checklist, findings that are not shown inline, already-raised findings, details, footer, marker |
 | `ai-review-post-summary.sh` | decide | Posts a single COMMENT review (summary + inline comments, with a 422 fallback) |
 | `ai-review-approve.sh` / `ai-review-post-inline.sh` | decide | Live-mode approval after required checks pass |
 
