@@ -96,7 +96,7 @@ printf '%s' "$nl_findings" > findings-other.md
 [ -n "$nl_findings" ] && echo "" >> findings-other.md
 printf '%s' "$nl_findings" | jq -Rrs '
   [gsub("\n(?=[ \t]*(?:(?:[-*+]|[0-9]+[.)])[ \t]+)?(?:\\*\\*|__)?(?:👍|:\\+1:|❌|:x:|❓|:question:|🔧|:wrench:|💭|🙃))"; "\n\n") | splits("\n[ \t]*\n") | select(test("\\S"))
-   | select(test("^[^A-Za-z0-9]*?(👍|:\\+1:|❌|:x:|❓|:question:|🔧|:wrench:|💭|🙃)"))]
+   | select(test("^\\s*(?:(?:[-*+]|[0-9]+[.)])\\s+)?[^A-Za-z0-9]*?(👍|:\\+1:|❌|:x:|❓|:question:|🔧|:wrench:|💭|🙃)"))]
   | length' > findings-other-count 2>/dev/null || echo 0 > findings-other-count
 
 case "$verdict" in AUTO_APPROVE|NEEDS_HUMAN) ;; *) verdict="NEEDS_HUMAN";; esac
@@ -476,7 +476,8 @@ if jq -c \
                 then ["- …and \(($rest | length) - ($o.list | length)) more."] else [] end)
              + ["", "</details>"]
          end);
-  def lead: (.body | capture("^[^A-Za-z0-9]*?(?<c>👍|:\\+1:|❌|:x:|❓|:question:|🔧|:wrench:|💭|🙃)").c) // "";
+  # A finding may be a list item ("- ❌ …" or "1. ❌ …"): skip the list marker.
+  def lead: (.body | capture("^\\s*(?:(?:[-*+]|[0-9]+[.)])\\s+)?[^A-Za-z0-9]*?(?<c>👍|:\\+1:|❌|:x:|❓|:question:|🔧|:wrench:|💭|🙃)").c) // "";
 
   ($final == "NEEDS_HUMAN") as $nh
   | ($conf < 0.85) as $low
@@ -532,7 +533,7 @@ if jq -c \
   # ends at a blank line or before a line (or list item) with a severity code.
   # The checklist does not repeat their text: it points to them.
   | def has_text:
-      sub("^[^A-Za-z0-9`]*?(❌|:x:|❓|:question:)(\\*\\*|__)?\\s*"; "") | test("\\S");
+      sub("^\\s*(?:(?:[-*+]|[0-9]+[.)])\\s+)?[^A-Za-z0-9`]*?(❌|:x:|❓|:question:)(\\*\\*|__)?\\s*"; "") | test("\\S");
     def emoji($c): if $c == ":x:" then "❌" elif $c == ":question:" then "❓" else $c end;
     def blocker($c): $c == "❌" or $c == ":x:" or $c == "❓" or $c == ":question:";
   ($findings[0]

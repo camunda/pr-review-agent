@@ -579,3 +579,13 @@ test('a gate error is no review rule', () => {
   assert.ok(head.startsWith(`🤖 ${HUMAN_HEADLINE} gate error.`));
   assert.ok(!head.includes('review rules'));
 });
+
+test('findings in a numbered list are separate findings', () => {
+  const { head, body } = compute(verdictJson({
+    escalation_type: 'FINDINGS',
+    findings_markdown: '1. 🔧 Rename this.\n2. ❌ The endpoint always returns 404.\n3. ❌ The cache is never cleared.',
+  }));
+  assert.deepStrictEqual(fixableItems(head), ['Fix the 2 ❌ findings (see “💬 findings not shown inline”).']);
+  assert.ok(body.includes('<summary>💬 3 findings not shown inline</summary>'));
+  assert.ok(!head.includes(FALLBACK_NOTE));
+});
