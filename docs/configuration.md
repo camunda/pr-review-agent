@@ -186,6 +186,10 @@ under "needs a human approval".
   whom to ask: your CODEOWNERS file requests the reviewers.
 - The checklist shows every item that needs a human approval, and at most 10 items that
   the author can fix.
+- The ❌ findings get one item that points to them, for example "Fix the 3 ❌ findings
+  (2 in the comments below, 1 in “💬 findings not shown inline”)." The checklist does
+  not repeat their text, because the inline comments and the 💬 section show it. Each
+  rubric criterion keeps its own item. The marker still counts every finding.
 - When only the author can fix the items, the checklist says how to get a new review:
   push a commit or add the opt-in label (`triggers.opt_in_label`) again. Editing the PR
   description does not start a review, because the example callers do not listen to the

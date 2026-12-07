@@ -187,7 +187,8 @@ test('only fixable items: the headline names the blockers and promises no approv
     inline_findings: [finding('a.js', 1, '❌ Broken.')],
   }));
   assert.ok(head.startsWith(`🤖 ${FIXABLE_HEADLINE}\n\n- [ ] `));
-  assert.deepStrictEqual(fixableItems(head), ['❌ `a.js:1`: Broken.']);
+  assert.deepStrictEqual(fixableItems(head), ['Fix the 1 ❌ finding (see the comments below).']);
+  assert.ok(!head.includes('Broken'), 'the checklist points to the finding and does not repeat it');
   assert.ok(head.includes(RERUN_LINE), 'tells the author how to get a new review');
   assert.ok(!head.includes('can then approve'));
   assert.ok(!head.includes(FALLBACK_NOTE), 'no fallback note when findings explain the verdict');
@@ -339,11 +340,25 @@ test('all human items are shown, with a pointer to the ❌ findings', () => {
   assert.match(marker, / blockers=human:13,fixable:13 /);
 });
 
-test('only fixable items: at most 10 are shown', () => {
+test('the findings get one item, and at most 10 items are shown', () => {
   const inline = Array.from({ length: 13 }, (_, i) => finding(`src/F${i}.java`, i + 1, `❌ Bug ${i}.`));
-  const { head, marker } = compute(verdictJson({ escalation_type: 'FINDINGS', inline_findings: inline }));
-  assert.strictEqual(fixableItems(head).length, 10);
-  assert.ok(head.includes('- …and 3 more in the comments below.'));
+  let { head, marker } = compute(verdictJson({ escalation_type: 'FINDINGS', inline_findings: inline }));
+  assert.deepStrictEqual(fixableItems(head), ['Fix the 13 ❌ findings (see the comments below).']);
+  assert.match(marker, / blockers=human:0,fixable:13 /, 'the marker still counts every finding');
+
+  // Rubric criteria keep one item each, so the cap applies to them.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-review-rubric-'));
+  const rubric = path.join(dir, 'rubric.md');
+  const names = Array.from({ length: 12 }, (_, i) => `C${i}`);
+  fs.writeFileSync(rubric, '## Auto-approve criteria\n\n' + names.map((n) => `### ${n}\n`).join('\n'));
+  ({ head, marker } = compute(verdictJson({
+    blockers: names.map((n) => ({ kind: 'rubric', rule: n, files: [], action: `Do ${n}.` })),
+    inline_findings: [finding('a.js', 1, '❌ Broken.')],
+  }), { RUBRIC_FILE: rubric }));
+  const items = fixableItems(head);
+  assert.strictEqual(items.length, 10);
+  assert.strictEqual(items[0], 'Fix the 1 ❌ finding (see the comments below).');
+  assert.ok(head.includes('- …and 3 more.'));
   assert.match(marker, / blockers=human:0,fixable:13 /);
 });
 
@@ -421,11 +436,17 @@ test('a ❌ finding that is not tied to a line is an item the author can fix', (
     inline_findings: [finding('a.js', 3, '❓ Is this intended?')],
   }));
   assert.ok(head.startsWith(`🤖 ${FIXABLE_HEADLINE}`), 'not "needs a human"');
-  assert.deepStrictEqual(fixableItems(head), [
-    '❌ The new endpoint is not wired into the router, so it returns 404.',
-  ]);
+  assert.deepStrictEqual(fixableItems(head), ['Fix the 1 ❌ finding (see “💬 findings not shown inline”).']);
   assert.ok(!head.includes(FALLBACK_NOTE));
   assert.match(marker, / blockers=human:0,fixable:1 /);
+
+  // Inline and not tied to a line: the item says how many are where.
+  const both = compute(verdictJson({
+    escalation_type: 'FINDINGS',
+    findings_markdown: '❌ The router is not wired.',
+    inline_findings: [finding('a.js', 3, '❌ Broken.'), finding('b.js', 4, '❌ Also broken.')],
+  })).head;
+  assert.deepStrictEqual(fixableItems(both), ['Fix the 3 ❌ findings (2 in the comments below, 1 in “💬 findings not shown inline”).']);
 });
 
 test('a ❓ question is listed only when the agent escalated for FINDINGS and wrote no ❌', () => {
@@ -438,7 +459,7 @@ test('a ❓ question is listed only when the agent escalated for FINDINGS and wr
   // FINDINGS without a ❌: the questions are what blocks.
   ({ head } = compute(verdictJson({ ...question, escalation_type: 'FINDINGS' })));
   assert.ok(head.startsWith(`🤖 ${FIXABLE_HEADLINE}`));
-  assert.deepStrictEqual(fixableItems(head), ['❓ `a.js:3`: Is this intended?', '❓ Is the old endpoint still needed?']);
+  assert.deepStrictEqual(fixableItems(head), ['Answer the 2 ❓ questions (1 in the comments below, 1 in “💬 findings not shown inline”).']);
 });
 
 test('agent text in a fixable item cannot mention people or fake the marker', () => {

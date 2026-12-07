@@ -498,31 +498,25 @@ if jq -c \
   | (if $conf_override and ([$blockers[] | select(.kind == "confidence")] | length) == 0
      then ["Confidence below the 0.85 approval threshold"] else [] end) as $conf_items
 
-  # Open ❌ (and ❓) findings: emoji, file:line and the first sentence. ❌ first.
-  # Findings that are not tied to one line (findings_markdown) count too: each
-  # paragraph that starts with ❌ or ❓ is one item, without a file:line. That
-  # text is escaped already, so it is not escaped again.
-  | def first_sentence:
-      sub("^[^A-Za-z0-9`]*?(❌|:x:|❓|:question:)(\\*\\*|__)?\\s*"; "")
-      | split("\n") | map(select(test("\\S"))) | (.[0] // "") | one_line
-      | ((capture("^(?<s>.*?[.?!])(\\s|$)") | .s) // .)
-      | cut(200);
+  # Open ❌ (and ❓) findings, counted by where they are: inline comments, or
+  # findings that are not tied to one line (findings_markdown). There each
+  # paragraph that starts with ❌ or ❓ (and has text after it) is one finding.
+  # The checklist does not repeat their text: it points to them.
+  | def has_text:
+      sub("^[^A-Za-z0-9`]*?(❌|:x:|❓|:question:)(\\*\\*|__)?\\s*"; "") | test("\\S");
     def emoji($c): if $c == ":x:" then "❌" elif $c == ":question:" then "❓" else $c end;
     def blocker($c): $c == "❌" or $c == ":x:" or $c == "❓" or $c == ":question:";
   ($findings[0]
      | map((lead) as $c
            | select(blocker($c))
            | emoji($c) as $e
-           | (.body | first_sentence | esc) as $sent
-           | { rank: (if $e == "❌" then 0 else 1 end),
-               text: ($e + " " + ("\(.path):\(.line)" | code) + (if $sent == "" then "" else ": " + $sent end)) })) as $inline_items
+           | { rank: (if $e == "❌" then 0 else 1 end), e: $e, src: "inline" })) as $inline_items
   | ([$nlf | splits("\n[ \t]*\n") | select(test("\\S"))]
      | map({body: .} | (lead) as $c
            | select(blocker($c))
            | emoji($c) as $e
-           | (.body | first_sentence) as $sent
-           | select($sent != "")
-           | { rank: (if $e == "❌" then 0 else 1 end), text: ($e + " " + $sent) })) as $nl_items
+           | select(.body | has_text)
+           | { rank: (if $e == "❌" then 0 else 1 end), e: $e, src: "other" })) as $nl_items
   # Only what blocks auto-approval: the ❌ findings. A ❓ question does not block,
   # so it is not listed. Exception: the agent escalated for FINDINGS (or BOTH) and
   # wrote no ❌, so its ❓ findings are what blocks.
@@ -530,7 +524,7 @@ if jq -c \
   | (if any($all_findings[]; .rank == 0) then [$all_findings[] | select(.rank == 0)]
      elif $esctype == "FINDINGS" or $esctype == "BOTH" then $all_findings
      else [] end
-     | map(.text)) as $finding_items
+    ) as $finding_items
 
   # Fallback: the agent says NEEDS_HUMAN but named no structured blocker.
   # Use its escalation_paths, all as human items.
@@ -555,9 +549,24 @@ if jq -c \
      and all($grouped[] | select(.group == "human");
              .kind == "rubric" and .rule != "" and escalate_rule(.rule))) as $rules_only
 
-  | ($fixable[0:$cap] | map("- [ ] " + .)
-     + (if ($fixable | length) > $cap
-        then ["- …and \(($fixable | length) - $cap) more in the comments below."]
+  # The findings get one item that points to them, not one item each: their
+  # text is in the inline comments and in the 💬 section already. Rubric
+  # criteria keep one item each. The marker still counts every finding.
+  | ($finding_items | length) as $nf
+  | ($finding_items | map(select(.src == "inline")) | length) as $ni
+  | ($nf - $ni) as $no
+  | (if $nf == 0 then []
+     else (if $finding_items[0].e == "❌"
+           then ["Fix the \($nf) ❌ " + (if $nf == 1 then "finding" else "findings" end)]
+           else ["Answer the \($nf) ❓ " + (if $nf == 1 then "question" else "questions" end)] end)
+          | map(. + (if $no == 0 then " (see the comments below)."
+                     elif $ni == 0 then " (see “💬 findings not shown inline”)."
+                     else " (\($ni) in the comments below, \($no) in “💬 findings not shown inline”)." end))
+     end) as $finding_line
+  | ($finding_line + $agent_fixable) as $shown
+  | ($shown[0:$cap] | map("- [ ] " + .)
+     + (if ($shown | length) > $cap
+        then ["- …and \(($shown | length) - $cap) more."]
         else [] end)) as $checklist
 
   | { human: ($human | length),
@@ -578,8 +587,8 @@ if jq -c \
           # A human must approve anyway, so the rubric criteria for auto-approval do not
           # matter here, and the findings are in the comments already. One line points
           # to the blocking findings. The marker still counts every fixable item.
-          + (($finding_items | map(select(startswith("❌"))) | length) as $nx
-             | ($finding_items | map(select(startswith("❓"))) | length) as $nq
+          + (($finding_items | map(select(.e == "❌")) | length) as $nx
+             | ($finding_items | map(select(.e == "❓")) | length) as $nq
              | if $nx > 0 then
                  ["", "The review also found "
                       + (if $nx == 1 then "1 ❌ finding. Fix it" else "\($nx) ❌ findings. Fix them" end)
