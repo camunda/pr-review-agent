@@ -316,13 +316,13 @@ test('the body-only retry still carries the checklist of blockers above the deta
   // checklist, then the collapsed details.
   const checklist =
     '🤖 **Needs a human approval because of:** db migration (\`restapi/db/V1.sql\`).\n\n' +
-    '**Also fix:**\n\n- [ ] ❓ \`src/Cache.java:42\`: May users wait?\n\n<sub>This review does not check CI.</sub>\n';
+    'The review also found 1 ❌ finding. Fix it before the human review (see the comments below).\n\n<sub>This review does not check CI.</sub>\n';
   const details = '<details>\n<summary>Details — NEEDS_HUMAN · confidence 0.90</summary>\n\ndetail\n\n</details>\n';
   const { payloads } = postReview({ failOnComments: true, head: checklist, body: details });
   assert.strictEqual(payloads.length, 2);
   const fallback = payloads[1];
   assert.ok(fallback.body.startsWith(checklist), 'the retry body starts with the checklist');
-  assert.ok(fallback.body.indexOf('**Also fix:**') < fallback.body.indexOf('<details>'));
+  assert.ok(fallback.body.indexOf('The review also found') < fallback.body.indexOf('<details>'));
   assert.ok(fallback.body.includes('a folded finding'), 'the folded findings are still added');
   assert.match(lastLine(fallback.body), /^<!-- ai-review verdict=.* -->$/, 'marker stays last');
 });

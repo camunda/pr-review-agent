@@ -558,7 +558,20 @@ if jq -c \
            then ["🤖 **Needs a human approval because of:** " + ($human[0] | sentence_end)]
            else ["🤖 **Needs a human approval because of:**", ""]
                 + ($human | map("- " + .)) end)
-          + (if ($fixable | length) > 0 then ["", "**Also fix:**", ""] + $checklist else [] end)
+          # A human must approve anyway, so the rubric criteria for auto-approval do not
+          # matter here, and the findings are in the comments already. One line points
+          # to the blocking findings. The marker still counts every fixable item.
+          + (($finding_items | map(select(startswith("❌"))) | length) as $nx
+             | ($finding_items | map(select(startswith("❓"))) | length) as $nq
+             | if $nx > 0 then
+                 ["", "The review also found "
+                      + (if $nx == 1 then "1 ❌ finding. Fix it" else "\($nx) ❌ findings. Fix them" end)
+                      + " before the human review (see the comments below)."]
+               elif $nq > 0 then
+                 ["", "The review also found "
+                      + (if $nq == 1 then "1 ❓ question. Answer it" else "\($nq) ❓ questions. Answer them" end)
+                      + " before the human review (see the comments below)."]
+               else [] end)
         else
           # No promise of an approval: the next review checks the whole PR again.
           ["🤖 **Auto-approval is blocked by:**", ""]

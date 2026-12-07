@@ -153,7 +153,7 @@ checklist of what blocks auto-approval follows. The details stay collapsed below
 
 | Case | Headline |
 | --- | --- |
-| At least one item needs a human approval | **Needs a human approval because of:** …, then **Also fix:** for the items that the author can fix |
+| At least one item needs a human approval | **Needs a human approval because of:** …, then one line with the number of ❌ findings to fix before the human review. Rubric criteria for auto-approval are not shown: they do not matter when a human must approve. |
 | Only items that the author can fix | **Auto-approval is blocked by:** …, then how to get a new review |
 | AUTO_APPROVE | **No blockers found.** |
 
