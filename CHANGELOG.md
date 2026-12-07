@@ -1,5 +1,26 @@
 # Changelog
 
+## [2.1.0](https://github.com/camunda/pr-review-agent/compare/v2.0.0...v2.1.0) (2026-12-07)
+
+
+### Features
+
+* show a checklist of what blocks auto-approval in the review summary ([#46](https://github.com/camunda/pr-review-agent/issues/46)) ([ad9aa5c](https://github.com/camunda/pr-review-agent/commit/ad9aa5cab96b7c4d3219d152ca60ee5c3691d896))
+
+
+### Bug Fixes
+
+* remove the harden-runner egress firewall from the review job ([#54](https://github.com/camunda/pr-review-agent/issues/54)) ([82e1745](https://github.com/camunda/pr-review-agent/commit/82e17454651e5ff56a2b88d073eaf840987e2516))
+
+
+### Dependencies
+
+* update anthropics/claude-code-action action to v1.0.292 ([#47](https://github.com/camunda/pr-review-agent/issues/47)) ([6cc7516](https://github.com/camunda/pr-review-agent/commit/6cc7516676cb182fe8f79e3ab8a28ce8b9eb74cb))
+* update anthropics/claude-code-action action to v1.0.293 ([#51](https://github.com/camunda/pr-review-agent/issues/51)) ([89bbbdf](https://github.com/camunda/pr-review-agent/commit/89bbbdff82f588e323b6b0f04486c41bb73b12bc))
+* update anthropics/claude-code-action action to v1.0.294 ([#52](https://github.com/camunda/pr-review-agent/issues/52)) ([0541d1f](https://github.com/camunda/pr-review-agent/commit/0541d1f1971bcc225a1aaafeebf6ae68e970591b))
+* update dependency camunda/infra-global-github-actions/vault-wrapped-secrets to v1.0.3 ([#49](https://github.com/camunda/pr-review-agent/issues/49)) ([189c270](https://github.com/camunda/pr-review-agent/commit/189c27034c98bd9408f087324a762fab99d1bc51))
+* update step-security/harden-runner action to v2.24.0 ([#50](https://github.com/camunda/pr-review-agent/issues/50)) ([d8d74e4](https://github.com/camunda/pr-review-agent/commit/d8d74e44352795ebd88ba78c85cd59c84f7e2186))
+
 ## [2.0.0](https://github.com/camunda/pr-review-agent/compare/v1.0.2...v2.0.0) (2026-12-03)
 
 
