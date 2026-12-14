@@ -32,7 +32,10 @@ trap 'rm -f "$tmp_index"' EXIT
 real_index=$(git rev-parse --git-path index)
 if [ -f "$real_index" ]; then cp "$real_index" "$tmp_index"; else rm -f "$tmp_index"; fi
 
-GIT_INDEX_FILE="$tmp_index" git add -A "${EXCLUDE[@]}"
+# Add everything, then drop the review's own files. (Exclude pathspecs on
+# `git add` fail when those directories are git-ignored.)
+GIT_INDEX_FILE="$tmp_index" git add -A .
+GIT_INDEX_FILE="$tmp_index" git rm -r -q --cached --ignore-unmatch -- ai-review .policy >/dev/null
 idiff() { GIT_INDEX_FILE="$tmp_index" git diff --cached "${DIFF_OPTS[@]}" "$@" "$DIFF_BASE" "${EXCLUDE[@]}"; }
 
 idiff > ai-review/local.diff

@@ -15,7 +15,8 @@
 # .claude/skills symlink into it).
 #
 # Requires (env): CONFIG_FILE, AGENT_DIR, BASE_SHA. Run from the reviewed repo's
-# checkout root. Optional (env): DEFAULT_BRANCH, enables the fallback above.
+# checkout root. Optional (env): DEFAULT_BRANCH, enables the fallback above;
+# LOAD_POLICY_SKIP_FETCH=1 skips the shallow fetch of BASE_SHA (local review).
 # Writes .policy/rubric.md, .policy/skills/NN-<name>.md and
 # .policy/skills.txt (the list rendered into the prompt).
 set -euo pipefail
@@ -25,7 +26,11 @@ set -euo pipefail
 rm -rf .policy
 mkdir -p .policy/skills
 
-git fetch --quiet --depth=1 origin "$BASE_SHA" 2>/dev/null || true
+# A local review (local-review.sh) has fetched the base already and runs in the
+# developer's full clone, which a --depth fetch would turn shallow.
+if [ "${LOAD_POLICY_SKIP_FETCH:-}" != 1 ]; then
+  git fetch --quiet --depth=1 origin "$BASE_SHA" 2>/dev/null || true
+fi
 
 # Resolve the default branch tip once, lazily, only if a repo file is missing at
 # the base commit. Stays empty (no fallback) when unset, invalid or unfetchable.

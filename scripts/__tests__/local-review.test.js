@@ -1,0 +1,226 @@
+// Tests for local-review.sh — one review of local changes, end to end, with
+// stubbed `gh` and `claude`.
+
+const { test } = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const { ROOT, runScript, tmpdir, git, ghStubDir, MINIMAL_CONFIG } = require('./helpers');
+
+const CONFIG = `${MINIMAL_CONFIG}
+escalation:
+  rules:
+    - reason: db migration
+      paths: ["restapi/db/*"]
+`;
+
+const VERDICT = {
+  verdict: 'AUTO_APPROVE',
+  escalation_type: 'NONE',
+  escalation_paths: [],
+  blockers: [],
+  confidence: 0.9,
+  reason: 'Small change.',
+  test_coverage: 'PASS',
+  test_coverage_note: 'Covered.',
+  inline_findings: [{ path: 'src/a.js', line: 1, side: 'RIGHT', body: '❌ Inline problem in a.js.' }],
+  findings_markdown: '❌ Missing null check somewhere.',
+};
+
+function write(dir, rel, content) {
+  fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+  fs.writeFileSync(path.join(dir, rel), content);
+}
+
+/**
+ * A repo with a bare origin (main, release-1) and a feature branch, plus stubs.
+ * opts: { model, prBase, stub: 'ok'|'fail'|'noverdict', noChange }
+ */
+function setup(opts = {}) {
+  const root = tmpdir('lrev');
+  const origin = path.join(root, 'origin.git');
+  const dir = path.join(root, 'work');
+  git(root, 'init', '-q', '--bare', '-b', 'main', origin);
+  git(root, 'clone', '-q', origin, dir);
+  git(dir, 'config', 'user.email', 't@e');
+  git(dir, 'config', 'user.name', 'Dev');
+  fs.appendFileSync(path.join(dir, '.git', 'info', 'exclude'), 'gh_output_*\n');
+  write(dir, 'src/a.js', 'base\n');
+  git(dir, 'add', '.');
+  git(dir, 'commit', '-q', '-m', 'base');
+  git(dir, 'push', '-q', 'origin', 'HEAD:main');
+  git(dir, 'checkout', '-q', '-b', 'release-1');
+  write(dir, 'RELEASE', '1\n');
+  git(dir, 'add', '.');
+  git(dir, 'commit', '-q', '-m', 'release');
+  git(dir, 'push', '-q', 'origin', 'release-1');
+  git(dir, 'checkout', '-q', 'main');
+  git(dir, 'checkout', '-q', '-b', 'feature/x');
+  if (!opts.noChange) {
+    write(dir, 'src/a.js', 'changed\n');
+    write(dir, 'restapi/db/V1.sql', 'create table t();\n');
+    git(dir, 'add', '.');
+    git(dir, 'commit', '-q', '-m', 'feat: change');
+  }
+
+  const yaml = path.join(root, 'team.yml');
+  fs.writeFileSync(yaml, opts.model ? `${CONFIG}agent:\n  model: ${opts.model}\n` : CONFIG);
+  const ghLog = path.join(root, 'gh.log');
+  const prView = opts.prBase
+    ? `echo '{"baseRefName":"${opts.prBase}","title":"feat: x","body":"Tested.","author":{"login":"octo"},"labels":[]}'`
+    : 'echo "no pull requests found" >&2; exit 1';
+  const bin = ghStubDir(`echo "$*" >> '${ghLog}'
+case "$*" in
+  "repo view --json nameWithOwner,defaultBranchRef") echo '{"nameWithOwner":"acme/widgets","defaultBranchRef":{"name":"main"}}' ;;
+  "pr view --json baseRefName,title,body,author,labels") ${prView} ;;
+  "auth token") echo x ;;
+  *"repos/acme/widgets/contents/.github/pr-review-agent/team.yml?ref=main"*) cat '${yaml}' ;;
+  *) echo "unexpected gh $*" >&2; exit 1 ;;
+esac`);
+
+  const claudeLog = path.join(root, 'claude.log');
+  const claude = path.join(root, 'claude-stub');
+  const verdictFile = path.join(root, 'verdict.json');
+  fs.writeFileSync(verdictFile, JSON.stringify(VERDICT));
+  const stub = opts.stub || 'ok';
+  fs.writeFileSync(claude, `#!/usr/bin/env bash
+printf '%s\\n' "$@" > '${claudeLog}'
+${stub === 'fail' ? 'exit 3' : ''}
+${stub === 'ok' ? `cp '${verdictFile}' ai-review/verdict.json` : ''}
+echo '{"type":"system","subtype":"init","model":"claude-x","claude_code_version":"2.1.346"}'
+echo '{"type":"result","total_cost_usd":0.5}'
+`);
+  fs.chmodSync(claude, 0o755);
+
+  const env = {
+    LOCAL_REVIEW_API: '1', AGENT_DIR: ROOT, CONFIG_NAME: 'team', AGENT_REF_LABEL: 'local checkout (NOT the pin)',
+    CLAUDE_BIN: claude, PATH: `${bin}:${process.env.PATH}`,
+  };
+  return { dir, env, ghLog, claudeLog };
+}
+
+function review(s, extraEnv = {}) {
+  return runScript('local-review.sh', { cwd: s.dir, env: { ...s.env, ...extraEnv } });
+}
+
+test('prints the body with the gate escalation and the findings', () => {
+  const s = setup();
+  const r = review(s);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.match(r.stdout, /Local review · config team · pr-review-agent local checkout \(NOT the pin\) · base main/);
+  assert.match(r.stdout, /db migration/);
+  assert.match(r.stdout, /❌ Missing null check somewhere\./);
+  assert.match(r.stdout, /❌ Inline problem in a\.js\./);
+  assert.match(r.stdout, /\$0\.50/);
+  assert.ok(!r.stdout.includes('<!-- ai-review'), 'no calibration marker');
+  assert.strictEqual(fs.readFileSync(path.join(s.dir, 'ai-review', 'body.md'), 'utf8').trim(), r.stdout.trim());
+  assert.ok(!fs.existsSync(path.join(s.dir, '.policy')), '.policy/ is removed after the run');
+});
+
+test("never makes the developer's clone shallow", () => {
+  const s = setup();
+  assert.strictEqual(review(s).status, 0);
+  assert.ok(!fs.existsSync(path.join(s.dir, '.git', 'shallow')), 'a --depth fetch made the clone shallow');
+  assert.strictEqual(git(s.dir, 'rev-list', '--count', 'HEAD'), '2');
+});
+
+test('passes exactly the isolated tool set', () => {
+  const s = setup();
+  assert.strictEqual(review(s).status, 0);
+  const args = fs.readFileSync(s.claudeLog, 'utf8').split('\n');
+  const pairs = [
+    ['--allowedTools', 'Read,Grep,Glob,Edit(ai-review/**)'],
+    ['--disallowedTools', 'Read(//proc/**)'],
+    ['--permission-mode', 'default'],
+    ['--setting-sources', 'project'],
+  ];
+  for (const [flag, value] of pairs) assert.strictEqual(args[args.indexOf(flag) + 1], value, flag);
+  assert.ok(args.includes('--strict-mcp-config'));
+  assert.ok(args.includes('-p'));
+  assert.ok(!args.some((a) => /\bBash\b/.test(a) && !a.includes('You are')), 'no Bash tool');
+});
+
+test('uses agent.model when set', () => {
+  const s = setup({ model: 'claude-y' });
+  const r = review(s);
+  assert.strictEqual(r.status, 0, r.stderr);
+  const args = fs.readFileSync(s.claudeLog, 'utf8').split('\n');
+  assert.strictEqual(args[args.indexOf('--model') + 1], 'claude-y');
+  assert.ok(!r.stdout.includes('model may differ from CI'));
+});
+
+test('warns when the config sets no agent.model', () => {
+  const s = setup();
+  const r = review(s);
+  assert.ok(!fs.readFileSync(s.claudeLog, 'utf8').split('\n').includes('--model'));
+  assert.match(r.stdout, /model may differ from CI: the config sets no agent\.model/);
+});
+
+test('nothing to review: no claude call', () => {
+  const s = setup({ noChange: true });
+  const r = review(s);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.match(r.stdout, /Nothing to review: no changes against main\./);
+  assert.ok(!fs.existsSync(s.claudeLog));
+});
+
+test('agent exit code fails the run and leaves no old body', () => {
+  const s = setup({ stub: 'fail' });
+  write(s.dir, 'ai-review/body.md', 'OLD BODY\n');
+  const r = review(s);
+  assert.strictEqual(r.status, 1);
+  assert.match(r.stderr, /claude exited with 3/);
+  assert.ok(!r.stdout.includes('OLD BODY'));
+  assert.ok(!fs.existsSync(path.join(s.dir, 'ai-review', 'body.md')));
+});
+
+test('no verdict file fails the run', () => {
+  const s = setup({ stub: 'noverdict' });
+  write(s.dir, 'ai-review/verdict.json', '{"verdict":"AUTO_APPROVE"}');
+  const r = review(s);
+  assert.strictEqual(r.status, 1);
+  assert.match(r.stderr, /the agent wrote no ai-review\/verdict\.json/);
+});
+
+test('refuses a foreign .policy/', () => {
+  const s = setup();
+  write(s.dir, '.policy/x', 'mine\n');
+  const r = review(s);
+  assert.strictEqual(r.status, 1);
+  assert.match(r.stderr, /\.policy\/ exists and was not created by local review/);
+  assert.ok(fs.existsSync(path.join(s.dir, '.policy', 'x')));
+});
+
+test('adds ai-review/ and .policy/ to .git/info/exclude once', () => {
+  const s = setup();
+  assert.strictEqual(review(s).status, 0);
+  assert.strictEqual(review(s).status, 0);
+  const lines = fs.readFileSync(path.join(s.dir, '.git', 'info', 'exclude'), 'utf8').split('\n');
+  assert.strictEqual(lines.filter((l) => l === '/ai-review/').length, 1);
+  assert.strictEqual(lines.filter((l) => l === '/.policy/').length, 1);
+});
+
+test('uses the PR base and PR data when a PR exists', () => {
+  const s = setup({ prBase: 'release-1' });
+  const r = review(s);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.match(r.stdout, /· base release-1/);
+  const pr = JSON.parse(fs.readFileSync(path.join(s.dir, 'ai-review', 'local-pr.json'), 'utf8'));
+  assert.strictEqual(pr.hasPullRequest, true);
+  assert.strictEqual(pr.title, 'feat: x');
+  assert.strictEqual(pr.baseRefOid, git(s.dir, 'rev-parse', 'origin/release-1'));
+});
+
+test('BASE_BRANCH picks the base when there is no PR', () => {
+  const s = setup();
+  const r = review(s, { BASE_BRANCH: 'release-1' });
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.match(r.stdout, /· base release-1/);
+});
+
+test('rejects an unknown LOCAL_REVIEW_API', () => {
+  const s = setup();
+  const r = review(s, { LOCAL_REVIEW_API: '2' });
+  assert.strictEqual(r.status, 64);
+  assert.match(r.stderr, /unsupported LOCAL_REVIEW_API/);
+});

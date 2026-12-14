@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# Runs one pr-review-agent review on the developer's local changes, before a PR
+# exists, and prints the summary the bot would post. Advisory only: it never
+# posts, labels or approves. Started by the plugin's bootstrap.sh.
+#
+# It reuses the CI scripts of this checkout (AGENT_DIR): load-config.sh (team
+# config from the default branch), load-policy.sh (rubric and skills at the base
+# branch tip), render-prompt.sh (REVIEW_MODE=local), gate.sh (from the local
+# file list), ai-review-compute-verdict.sh and ai-review-build-body.sh. The agent
+# runs as a fresh, isolated `claude -p` with no Bash tool: its input is in files.
+#
+# Interface (LOCAL_REVIEW_API=1). Requires (env):
+#   LOCAL_REVIEW_API  must be 1 (exit 64 otherwise)
+#   AGENT_DIR         root of the pr-review-agent logic (scripts/, prompts/)
+#   CONFIG_NAME       team config name, .github/pr-review-agent/<name>.yml
+#   AGENT_REF_LABEL   text for the header, e.g. "af6df3e (pinned v2.1.0)"
+# Optional (env):
+#   BASE_BRANCH       base branch when the current branch has no open PR
+#                     (default: the repository's default branch)
+#   DESCRIPTION_FILE  PR description to review with when there is no PR
+#   CLAUDE_BIN        the Claude Code binary (default: claude)
+# Needs: git, gh (logged in), jq, yq v4, perl, claude.
+#
+# Output: the review body on stdout (also in ai-review/body.md), logs on stderr.
+# ai-review/verdict.json stays for the next steps. Exit 0 when the review is
+# printed (or there is nothing to review), 1 on any failure.
+set -euo pipefail
+
+if [ "${LOCAL_REVIEW_API:-}" != 1 ]; then
+  echo "local-review: unsupported LOCAL_REVIEW_API '${LOCAL_REVIEW_API:-}' (this version supports 1)" >&2
+  exit 64
+fi
+: "${AGENT_DIR:?AGENT_DIR is required}" "${CONFIG_NAME:?CONFIG_NAME is required}" "${AGENT_REF_LABEL:?AGENT_REF_LABEL is required}"
+CLAUDE_BIN="${CLAUDE_BIN:-claude}"
+S="${AGENT_DIR}/scripts"
+
+die() { echo "local-review: $*" >&2; exit 1; }
+
+cd "$(git rev-parse --show-toplevel)" || die "not inside a git repository"
+REPO_ROOT=$PWD
+
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/local-review.XXXXXX")
+cleanup() {
+  rm -rf "$WORK"
+  # Only a .policy/ this script created; a foreign one is refused below.
+  if [ -f "${REPO_ROOT}/.policy/.local-review" ]; then rm -rf "${REPO_ROOT}/.policy"; fi
+}
+trap cleanup EXIT
+export RUNNER_TEMP="$WORK"
+
+# Output of an earlier run must never be mistaken for this one.
+rm -rf ai-review
+mkdir ai-review
+
+exclude_file=$(git rev-parse --git-path info/exclude)
+mkdir -p "$(dirname "$exclude_file")"
+touch "$exclude_file"
+for line in /ai-review/ /.policy/; do
+  grep -qxF "$line" "$exclude_file" || echo "$line" >> "$exclude_file"
+done
+
+if [ -e .policy ] && [ ! -f .policy/.local-review ]; then
+  die ".policy/ exists and was not created by local review; move it away and run again"
+fi
+
+# --- 1. Repository facts and base branch -------------------------------------
+repo_json=$(gh repo view --json nameWithOwner,defaultBranchRef) \
+  || die "gh repo view failed; is gh installed and logged in (gh auth login)?"
+GITHUB_REPOSITORY=$(jq -r '.nameWithOwner' <<<"$repo_json")
+DEFAULT_BRANCH=$(jq -r '.defaultBranchRef.name' <<<"$repo_json")
+GH_TOKEN=$(gh auth token) || die "gh auth token failed; run gh auth login"
+export GITHUB_REPOSITORY DEFAULT_BRANCH GH_TOKEN
+
+pr_view_file=""
+if gh pr view --json baseRefName,title,body,author,labels > "$WORK/pr-view.json" 2>/dev/null; then
+  pr_view_file="$WORK/pr-view.json"
+  base=$(jq -r '.baseRefName' "$pr_view_file")
+  echo "local-review: open PR found, reviewing against its base '$base'" >&2
+else
+  base="${BASE_BRANCH:-$DEFAULT_BRANCH}"
+fi
+git check-ref-format "refs/heads/$base" || die "invalid base branch '$base'"
+
+git fetch --quiet origin "+refs/heads/${base}:refs/remotes/origin/${base}" \
+  || die "could not fetch origin/${base}"
+BASE_SHA=$(git rev-parse --verify "refs/remotes/origin/${base}^{commit}")
+DIFF_BASE=$(git merge-base "$BASE_SHA" HEAD) || die "no merge-base between HEAD and origin/${base}"
+
+# --- 2. Config (default branch, like CI) -------------------------------------
+CONFIG_FILE="$WORK/config.json"
+RESOLVED_CONFIG="$CONFIG_FILE" GITHUB_OUTPUT="$WORK/config.out" CONFIG_NAME="$CONFIG_NAME" AGENT_DIR="$AGENT_DIR" \
+  bash "$S/load-config.sh" >&2 || die "could not load the team config '${CONFIG_NAME}'"
+[ -f "$CONFIG_FILE" ] || die "no config '.github/pr-review-agent/${CONFIG_NAME}.yml' on ${GITHUB_REPOSITORY}@${DEFAULT_BRANCH}"
+model=$(jq -r '.agent.model // ""' "$CONFIG_FILE")
+
+# --- 3. Policy (base branch tip, like CI) -------------------------------------
+CONFIG_FILE="$CONFIG_FILE" AGENT_DIR="$AGENT_DIR" BASE_SHA="$BASE_SHA" DEFAULT_BRANCH="$DEFAULT_BRANCH" \
+  LOAD_POLICY_SKIP_FETCH=1 bash "$S/load-policy.sh" >&2 || die "could not load the review policy"
+touch .policy/.local-review
+
+# --- 4. Review input ------------------------------------------------------------
+ctx_out=$(DIFF_BASE="$DIFF_BASE" BASE_SHA="$BASE_SHA" PR_VIEW_JSON="$pr_view_file" \
+  DESCRIPTION_FILE="${DESCRIPTION_FILE:-}" bash "$S/local-context.sh") || die "could not collect the local changes"
+if [ "$(tail -n1 <<<"$ctx_out")" = "changed=0" ]; then
+  echo "Nothing to review: no changes against ${base}."
+  exit 0
+fi
+
+# --- 5. Prompt --------------------------------------------------------------------
+REVIEW_MODE=local PR_NUMBER=local PROMPT_FILE="$WORK/prompt.md" CONFIG_FILE="$CONFIG_FILE" AGENT_DIR="$AGENT_DIR" \
+  bash "$S/render-prompt.sh" >&2 || die "could not render the prompt"
+
+# --- 6. Agent: fresh session, project settings only, no Bash ------------------
+claude_args=(
+  -p "$(cat "$WORK/prompt.md")"
+  --allowedTools "Read,Grep,Glob,Edit(ai-review/**)"
+  --disallowedTools "Read(//proc/**)"
+  --permission-mode default
+  --setting-sources project
+  --strict-mcp-config
+  --output-format stream-json --verbose
+)
+[ -z "$model" ] || claude_args+=(--model "$model")
+echo "local-review: running the review agent (this can take several minutes)" >&2
+set +e
+"$CLAUDE_BIN" "${claude_args[@]}" > "$WORK/transcript.jsonl"
+rc=$?
+set -e
+[ "$rc" -eq 0 ] || die "claude exited with $rc"
+[ -s ai-review/verdict.json ] || die "the agent wrote no ai-review/verdict.json"
+
+EXECUTION_FILE="$WORK/transcript.jsonl" GITHUB_OUTPUT="$WORK/run-info.out" bash "$S/ai-review-run-info.sh" >&2 || true
+run_info() { sed -n "s/^$1=//p" "$WORK/run-info.out" 2>/dev/null | head -n1; }
+
+# --- 7. Deterministic gate -------------------------------------------------------
+CONFIG_FILE="$CONFIG_FILE" CHANGED_FILES_FILE="$REPO_ROOT/ai-review/changed-files.txt" GITHUB_OUTPUT="$WORK/gate.out" \
+  bash "$S/gate.sh" >&2 || die "the escalation gate failed"
+gate() { sed -n "s/^$1=//p" "$WORK/gate.out" | head -n1; }
+
+# --- 8. Verdict and body ------------------------------------------------------------
+mkdir -p "$WORK/decide/ai-review"
+cp ai-review/verdict.json "$WORK/decide/ai-review/verdict.json"
+(
+  cd "$WORK/decide"
+  GATE_ESCALATE=$(gate escalate) GATE_REASON=$(gate reason) GATE_MATCH=$(gate match) GATE_MATCHES=$(gate matches) \
+  SHADOW_MODE=true RUBRIC_FILE="$REPO_ROOT/.policy/rubric.md" CONFIG_NAME="$CONFIG_NAME" \
+  GITHUB_OUTPUT="$WORK/final.out" bash "$S/ai-review-compute-verdict.sh" >&2
+  # No calibration marker: nothing is posted.
+  : > summary-marker.md
+  FOLD_INLINE=true WITH_EXTRAS=true SHOW_TIP=false \
+  CONFIG_MODEL="$model" AGENT_MODEL=$(run_info model) AGENT_CLAUDE_CODE_VERSION=$(run_info claude_code_version) \
+  AGENT_COST_USD=$(run_info cost_usd) bash "$S/ai-review-build-body.sh" > "$WORK/body.md"
+) || die "could not build the review summary"
+
+{
+  echo "Local review · config ${CONFIG_NAME} · pr-review-agent ${AGENT_REF_LABEL} · base ${base}"
+  [ -n "$model" ] || echo "⚠️ model may differ from CI: the config sets no agent.model"
+  echo
+  cat "$WORK/body.md"
+} > ai-review/body.md
+cat ai-review/body.md
