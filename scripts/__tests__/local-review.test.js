@@ -341,3 +341,11 @@ test('falls back to the gh repository URL when git cannot fetch origin', () => {
   assert.match(r.stderr, /git fetch origin failed; fetched main from .* with your gh login instead/);
   assert.match(r.stdout, /db migration/);
 });
+
+test('skips the fetch of a base in LOCAL_REVIEW_FETCHED', () => {
+  const s = setup({ brokenOrigin: true });
+  const r = review(s, { LOCAL_REVIEW_FETCHED: 'main' });
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stderr, /git fetch origin failed/);
+  assert.match(r.stdout, /db migration/);
+});

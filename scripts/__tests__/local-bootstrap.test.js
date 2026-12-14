@@ -45,6 +45,7 @@ echo "AGENT_DIR=$AGENT_DIR"
 echo "BASE_BRANCH=\${BASE_BRANCH:-}"
 echo "DESCRIPTION_FILE=\${DESCRIPTION_FILE:-}"
 echo "LOCAL_REVIEW_MODEL=\${LOCAL_REVIEW_MODEL:-}"
+echo "LOCAL_REVIEW_FETCHED=\${LOCAL_REVIEW_FETCHED:-}"
 echo "PWD=$PWD"
 `);
   }
@@ -233,4 +234,20 @@ test('--model is passed on as LOCAL_REVIEW_MODEL', () => {
   const r = boot(s, ['--model', 'opus']);
   assert.strictEqual(r.status, 0, r.stderr);
   assert.strictEqual(r.vars.LOCAL_REVIEW_MODEL, 'opus');
+});
+
+test('passes the fetched default branch on as LOCAL_REVIEW_FETCHED', () => {
+  const s = setup();
+  const r = boot(s);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.strictEqual(r.vars.LOCAL_REVIEW_FETCHED, 'main');
+});
+
+test('skips the fetch of a branch in LOCAL_REVIEW_FETCHED', () => {
+  const s = setup({ brokenOrigin: true });
+  const res = spawnSync('bash', [BOOTSTRAP], {
+    cwd: s.dir, env: { ...s.env, LOCAL_REVIEW_FETCHED: 'main' }, encoding: 'utf8',
+  });
+  assert.strictEqual(res.status, 0, res.stderr);
+  assert.doesNotMatch(res.stderr, /git fetch origin failed/);
 });
