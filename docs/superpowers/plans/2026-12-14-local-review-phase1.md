@@ -8,7 +8,7 @@
 
 **Tech Stack:** bash, jq, yq v4, perl, git, gh, Claude Code CLI ≥ 2.1.346; tests with `node --test` (`scripts/__tests__/`), lint with shellcheck.
 
-**Spec:** `docs/superpowers/specs/2026-12-14-local-review-plugin-design.md` (phase 1 only; phase 2 is out of scope).
+**Spec:** `docs/superpowers/specs/2026-12-14-local-review-design.md` (phase 1 only; phase 2 is out of scope).
 
 ## Global Constraints
 
