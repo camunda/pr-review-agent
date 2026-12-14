@@ -42,11 +42,13 @@ The script also runs without Claude Code: `bash plugin/scripts/bootstrap.sh …`
 | Pin and policy | merge ref / base tip | `origin/<base>` tip |
 | PR description | yes | from the open PR if one exists, else `--description`, else none |
 | Tools | `gh pr view/diff`, Read, Grep, Glob, Edit | Read, Grep, Glob, Edit |
-| Settings | the action's, plus the repo's project settings | project settings only (your user settings, hooks and MCP servers are not loaded) |
+| Settings | the action's, plus the repo's project settings | project settings only; no hooks, no MCP servers, only the tools Read, Grep, Glob, Edit, Write |
 | Dedup, masking, posting | yes | no |
 | Shadow mode | from config | always on |
 | Model | `agent.model`, else the action's default | `agent.model`, else your default (the header warns) |
 | Credentials | Vault-wrapped key | your own Claude login, at your cost |
 
-Output files stay in `ai-review/` (`body.md`, `verdict.json`). The script adds
-`/ai-review/` and `/.policy/` to `.git/info/exclude`.
+Output files stay in `ai-review/` (`body.md`, `verdict.json`, and the agent's
+session `transcript.jsonl` for debugging). The script adds `/ai-review/` and
+`/.policy/` to `.git/info/exclude` and leaves those lines there. It refuses to run
+when an `ai-review/` or `.policy/` exists that it did not create.

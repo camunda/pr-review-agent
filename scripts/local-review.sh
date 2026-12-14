@@ -37,14 +37,23 @@ S="${AGENT_DIR}/scripts"
 
 die() { echo "local-review: $*" >&2; exit 1; }
 
-cd "$(git rev-parse --show-toplevel)" || die "not inside a git repository"
+top=$(git rev-parse --show-toplevel 2>/dev/null) || die "not inside a git repository"
+cd "$top"
 REPO_ROOT=$PWD
+
+# ai-review/ and .policy/ are ours only when they carry our marker (or do not
+# exist): a repository may have its own directories with these names.
+MARKER=.local-review
+ours() { [ ! -e "$1" ] || [ -f "$1/$MARKER" ]; }
+ours ai-review || die "ai-review/ exists and was not created by local review; move it away and run again"
+ours .policy || die ".policy/ exists and was not created by local review; move it away and run again"
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/local-review.XXXXXX")
 cleanup() {
   rm -rf "$WORK"
-  # Only a .policy/ this script created; a foreign one is refused below.
-  if [ -f "${REPO_ROOT}/.policy/.local-review" ]; then rm -rf "${REPO_ROOT}/.policy"; fi
+  # .policy/ was checked above: from here on it is ours, even when
+  # load-policy.sh failed before the marker was written.
+  rm -rf "${REPO_ROOT}/.policy"
 }
 trap cleanup EXIT
 export RUNNER_TEMP="$WORK"
@@ -52,6 +61,7 @@ export RUNNER_TEMP="$WORK"
 # Output of an earlier run must never be mistaken for this one.
 rm -rf ai-review
 mkdir ai-review
+touch "ai-review/$MARKER"
 
 exclude_file=$(git rev-parse --git-path info/exclude)
 mkdir -p "$(dirname "$exclude_file")"
@@ -59,10 +69,6 @@ touch "$exclude_file"
 for line in /ai-review/ /.policy/; do
   grep -qxF "$line" "$exclude_file" || echo "$line" >> "$exclude_file"
 done
-
-if [ -e .policy ] && [ ! -f .policy/.local-review ]; then
-  die ".policy/ exists and was not created by local review; move it away and run again"
-fi
 
 # --- 1. Repository facts and base branch -------------------------------------
 repo_json=$(gh repo view --json nameWithOwner,defaultBranchRef) \
@@ -73,7 +79,10 @@ GH_TOKEN=$(gh auth token) || die "gh auth token failed; run gh auth login"
 export GITHUB_REPOSITORY DEFAULT_BRANCH GH_TOKEN
 
 pr_view_file=""
-if gh pr view --json baseRefName,title,body,author,labels > "$WORK/pr-view.json" 2>/dev/null; then
+# Only an OPEN PR counts: a merged PR of a reused branch name must not lend its
+# base or its description (for example a manual-testing confirmation).
+if gh pr view --json baseRefName,title,body,author,labels,state > "$WORK/pr-view.json" 2>/dev/null \
+    && [ "$(jq -r '.state' "$WORK/pr-view.json")" = OPEN ]; then
   pr_view_file="$WORK/pr-view.json"
   base=$(jq -r '.baseRefName' "$pr_view_file")
   echo "local-review: open PR found, reviewing against its base '$base'" >&2
@@ -97,11 +106,13 @@ model=$(jq -r '.agent.model // ""' "$CONFIG_FILE")
 # --- 3. Policy (base branch tip, like CI) -------------------------------------
 CONFIG_FILE="$CONFIG_FILE" AGENT_DIR="$AGENT_DIR" BASE_SHA="$BASE_SHA" DEFAULT_BRANCH="$DEFAULT_BRANCH" \
   LOAD_POLICY_SKIP_FETCH=1 bash "$S/load-policy.sh" >&2 || die "could not load the review policy"
-touch .policy/.local-review
+touch ".policy/$MARKER"
 
 # --- 4. Review input ------------------------------------------------------------
 ctx_out=$(DIFF_BASE="$DIFF_BASE" BASE_SHA="$BASE_SHA" PR_VIEW_JSON="$pr_view_file" \
   DESCRIPTION_FILE="${DESCRIPTION_FILE:-}" bash "$S/local-context.sh") || die "could not collect the local changes"
+# The gate reads a copy: the agent can edit files below ai-review/.
+cp ai-review/changed-files.txt "$WORK/changed-files.txt"
 if [ "$(tail -n1 <<<"$ctx_out")" = "changed=0" ]; then
   echo "Nothing to review: no changes against ${base}."
   exit 0
@@ -111,14 +122,19 @@ fi
 REVIEW_MODE=local PR_NUMBER=local PROMPT_FILE="$WORK/prompt.md" CONFIG_FILE="$CONFIG_FILE" AGENT_DIR="$AGENT_DIR" \
   bash "$S/render-prompt.sh" >&2 || die "could not render the prompt"
 
-# --- 6. Agent: fresh session, project settings only, no Bash ------------------
+# --- 6. Agent: fresh session, project settings only, no Bash, no hooks --------
+# --tools removes every other built-in tool (an allow rule in the reviewed
+# branch's .claude/settings.json cannot bring Bash back), and no hook of the
+# reviewed branch runs on the developer's machine.
 claude_args=(
   -p "$(cat "$WORK/prompt.md")"
+  --tools "Read,Grep,Glob,Edit,Write"
   --allowedTools "Read,Grep,Glob,Edit(ai-review/**)"
   --disallowedTools "Read(//proc/**)"
   --permission-mode default
   --setting-sources project
   --strict-mcp-config
+  --settings '{"disableAllHooks":true}'
   --output-format stream-json --verbose
 )
 [ -z "$model" ] || claude_args+=(--model "$model")
@@ -134,7 +150,7 @@ EXECUTION_FILE="$REPO_ROOT/ai-review/transcript.jsonl" GITHUB_OUTPUT="$WORK/run-
 run_info() { sed -n "s/^$1=//p" "$WORK/run-info.out" 2>/dev/null | head -n1; }
 
 # --- 7. Deterministic gate -------------------------------------------------------
-CONFIG_FILE="$CONFIG_FILE" CHANGED_FILES_FILE="$REPO_ROOT/ai-review/changed-files.txt" GITHUB_OUTPUT="$WORK/gate.out" \
+CONFIG_FILE="$CONFIG_FILE" CHANGED_FILES_FILE="$WORK/changed-files.txt" GITHUB_OUTPUT="$WORK/gate.out" \
   bash "$S/gate.sh" >&2 || die "the escalation gate failed"
 gate() { sed -n "s/^$1=//p" "$WORK/gate.out" | head -n1; }
 

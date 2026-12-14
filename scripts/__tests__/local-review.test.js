@@ -64,15 +64,15 @@ function setup(opts = {}) {
   }
 
   const yaml = path.join(root, 'team.yml');
-  fs.writeFileSync(yaml, opts.model ? `${CONFIG}agent:\n  model: ${opts.model}\n` : CONFIG);
+  fs.writeFileSync(yaml, (opts.model ? `${CONFIG}agent:\n  model: ${opts.model}\n` : CONFIG) + (opts.extraConfig || ''));
   const ghLog = path.join(root, 'gh.log');
   const prView = opts.prBase
-    ? `echo '{"baseRefName":"${opts.prBase}","title":"feat: x","body":"Tested.","author":{"login":"octo"},"labels":[]}'`
+    ? `echo '{"baseRefName":"${opts.prBase}","title":"feat: x","body":"Tested.","author":{"login":"octo"},"labels":[],"state":"${opts.prState || 'OPEN'}"}'`
     : 'echo "no pull requests found" >&2; exit 1';
   const bin = ghStubDir(`echo "$*" >> '${ghLog}'
 case "$*" in
   "repo view --json nameWithOwner,defaultBranchRef") echo '{"nameWithOwner":"acme/widgets","defaultBranchRef":{"name":"main"}}' ;;
-  "pr view --json baseRefName,title,body,author,labels") ${prView} ;;
+  "pr view --json baseRefName,title,body,author,labels,state") ${prView} ;;
   "auth token") echo x ;;
   *"repos/acme/widgets/contents/.github/pr-review-agent/team.yml?ref=main"*) cat '${yaml}' ;;
   *) echo "unexpected gh $*" >&2; exit 1 ;;
@@ -86,7 +86,8 @@ esac`);
   fs.writeFileSync(claude, `#!/usr/bin/env bash
 printf '%s\\n' "$@" > '${claudeLog}'
 ${stub === 'fail' ? 'exit 3' : ''}
-${stub === 'ok' ? `cp '${verdictFile}' ai-review/verdict.json` : ''}
+${stub === 'ok' || stub === 'wipe' ? `cp '${verdictFile}' ai-review/verdict.json` : ''}
+${stub === 'wipe' ? ': > ai-review/changed-files.txt' : ''}
 echo '{"type":"system","subtype":"init","model":"claude-x","claude_code_version":"2.1.346"}'
 echo '{"type":"result","total_cost_usd":0.5}'
 `);
@@ -166,6 +167,7 @@ test('nothing to review: no claude call', () => {
 
 test('agent exit code fails the run and leaves no old body', () => {
   const s = setup({ stub: 'fail' });
+  write(s.dir, 'ai-review/.local-review', '');
   write(s.dir, 'ai-review/body.md', 'OLD BODY\n');
   const r = review(s);
   assert.strictEqual(r.status, 1);
@@ -176,6 +178,7 @@ test('agent exit code fails the run and leaves no old body', () => {
 
 test('no verdict file fails the run', () => {
   const s = setup({ stub: 'noverdict' });
+  write(s.dir, 'ai-review/.local-review', '');
   write(s.dir, 'ai-review/verdict.json', '{"verdict":"AUTO_APPROVE"}');
   const r = review(s);
   assert.strictEqual(r.status, 1);
@@ -231,4 +234,56 @@ test('rejects an unknown LOCAL_REVIEW_API', () => {
   const r = review(s, { LOCAL_REVIEW_API: '2' });
   assert.strictEqual(r.status, 64);
   assert.match(r.stderr, /unsupported LOCAL_REVIEW_API/);
+});
+
+test('the gate reads a copy of the file list that the agent cannot change', () => {
+  const s = setup({ stub: 'wipe' });
+  const r = review(s);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.match(r.stdout, /db migration/);
+});
+
+test('refuses an ai-review/ it did not create', () => {
+  const s = setup();
+  write(s.dir, 'ai-review/notes.md', 'mine\n');
+  const r = review(s);
+  assert.strictEqual(r.status, 1);
+  assert.match(r.stderr, /ai-review\/ exists and was not created by local review/);
+  assert.ok(fs.existsSync(path.join(s.dir, 'ai-review', 'notes.md')));
+});
+
+test('outside a git repository it stops before it removes anything', () => {
+  const s = setup();
+  const outside = tmpdir('nogit');
+  write(outside, 'ai-review/.local-review', '');
+  write(outside, 'ai-review/keep.txt', 'x\n');
+  const r = runScript('local-review.sh', { cwd: outside, env: s.env });
+  assert.strictEqual(r.status, 1);
+  assert.ok(fs.existsSync(path.join(outside, 'ai-review', 'keep.txt')));
+});
+
+test('a failed policy load leaves no .policy/ behind', () => {
+  const s = setup({ extraConfig: 'policy:\n  rubric: { from: repo, path: missing.md }\n' });
+  const r = review(s);
+  assert.strictEqual(r.status, 1);
+  assert.match(r.stderr, /could not load the review policy/);
+  assert.ok(!fs.existsSync(path.join(s.dir, '.policy')));
+});
+
+test('the agent gets only read and edit tools and no hooks', () => {
+  const s = setup();
+  assert.strictEqual(review(s).status, 0);
+  const args = fs.readFileSync(s.claudeLog, 'utf8').split('\n');
+  assert.strictEqual(args[args.indexOf('--tools') + 1], 'Read,Grep,Glob,Edit,Write');
+  assert.strictEqual(args[args.indexOf('--settings') + 1], '{"disableAllHooks":true}');
+});
+
+test('ignores a closed or merged PR', () => {
+  const s = setup({ prBase: 'release-1', prState: 'MERGED' });
+  const r = review(s);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.match(r.stdout, /· base main/);
+  const pr = JSON.parse(fs.readFileSync(path.join(s.dir, 'ai-review', 'local-pr.json'), 'utf8'));
+  assert.strictEqual(pr.hasPullRequest, false);
+  assert.strictEqual(pr.body, '');
 });
