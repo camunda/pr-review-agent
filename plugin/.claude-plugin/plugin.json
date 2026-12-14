@@ -1,0 +1,5 @@
+{
+  "name": "pr-review-agent",
+  "description": "Run the pr-review-agent review on local changes before a PR",
+  "version": "0.0.0-local"
+}
