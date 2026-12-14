@@ -1,4 +1,4 @@
-// Tests for plugin/scripts/bootstrap.sh — finds the caller workflow and its pin,
+// Tests for scripts/local-bootstrap.sh — finds the caller workflow and its pin,
 // chooses the review logic (local checkout or the pinned commit, downloaded and
 // cached) and starts scripts/local-review.sh from it.
 
@@ -9,7 +9,7 @@ const path = require('node:path');
 const { spawnSync, execFileSync } = require('node:child_process');
 const { ROOT, tmpdir, git, ghStubDir } = require('./helpers');
 
-const BOOTSTRAP = path.join(ROOT, 'plugin', 'scripts', 'bootstrap.sh');
+const BOOTSTRAP = path.join(ROOT, 'scripts', 'local-bootstrap.sh');
 const SHA_OK = 'a'.repeat(40);
 const SHA_OLD = 'b'.repeat(40);
 const SHA_FORK = 'c'.repeat(40);
@@ -112,6 +112,18 @@ test('reads the pin and config from origin/main, not the working tree', () => {
   assert.strictEqual(fs.realpathSync(r.vars.PWD), fs.realpathSync(s.dir));
 });
 
+test('uses a cache copy of the pin without a download', () => {
+  const s = setup();
+  const cached = path.join(s.root, 'cache', 'pr-review-agent', SHA_OK);
+  fs.cpSync(path.join(s.root, 'src-ok', 'camunda-pr-review-agent-ok'), cached, { recursive: true });
+  const r = boot(s);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.strictEqual(r.vars.AGENT_REF_LABEL, 'aaaaaaa (pinned v9.9.9)');
+  assert.strictEqual(r.vars.AGENT_DIR, cached);
+  assert.ok(/compare/.test(ghCalls(s)), 'the pin is still checked against main');
+  assert.ok(!/tarball/.test(ghCalls(s)), 'no download');
+});
+
 test('--agent-dir skips the download and the pin check', () => {
   const s = setup();
   const agent = path.join(s.root, 'src-ok', 'camunda-pr-review-agent-ok');
@@ -205,7 +217,7 @@ test('an unknown option -> exit 2 with usage', () => {
   const s = setup();
   const r = boot(s, ['--nope']);
   assert.strictEqual(r.status, 2);
-  assert.match(r.stderr, /usage: bootstrap\.sh/);
+  assert.match(r.stderr, /usage: local-bootstrap\.sh/);
 });
 
 test('falls back to the gh repository URL when git cannot fetch origin', () => {

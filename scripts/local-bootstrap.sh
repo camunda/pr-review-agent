@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Starts a local pr-review-agent review in the current repository (the plugin's
-# local-review skill runs this). The plugin stays thin: the review logic comes
-# from the pr-review-agent commit that this repository's caller workflow pins,
-# which is exactly what CI runs for it, or from a local checkout (--agent-dir).
+# Starts a local pr-review-agent review in the current repository. A launcher
+# (for example a repository skill such as Hub's hub-local-review) runs this from
+# the pinned commit. The review logic comes from the pr-review-agent commit that
+# this repository's caller workflow pins, which is exactly what CI runs for it,
+# or from a local checkout (--agent-dir).
 #
 #   1. Find the caller on origin/<default branch> (not the working tree: CI runs
 #      the caller from the merge ref, so a pin bumped there applies here too).
@@ -12,10 +13,10 @@
 #   4. Download the commit once to ${XDG_CACHE_HOME:-~/.cache}/pr-review-agent/<sha>.
 #   5. Run its scripts/local-review.sh (interface LOCAL_REVIEW_API=1).
 #
-# usage: bootstrap.sh [--agent-dir PATH] [--ref REF] [--config NAME]
-#                     [--base BRANCH] [--description FILE] [--model MODEL]
+# usage: local-bootstrap.sh [--agent-dir PATH] [--ref REF] [--config NAME]
+#                           [--base BRANCH] [--description FILE] [--model MODEL]
 #
-# Exit codes (the skill relies on them):
+# Exit codes (interface API 1; launchers rely on them):
 #   0   review printed (or nothing to review)
 #   1   the review failed
 #   2   bad usage
@@ -30,7 +31,7 @@ AGENT_REPO=camunda/pr-review-agent
 USES_RE='^camunda/pr-review-agent/\.github/workflows/pr-review\.yml@'
 
 usage() {
-  echo "usage: bootstrap.sh [--agent-dir PATH] [--ref REF] [--config NAME] [--base BRANCH] [--description FILE] [--model MODEL]" >&2
+  echo "usage: local-bootstrap.sh [--agent-dir PATH] [--ref REF] [--config NAME] [--base BRANCH] [--description FILE] [--model MODEL]" >&2
   exit 2
 }
 fail() { local code=$1; shift; echo "local-review: $*" >&2; exit "$code"; }
@@ -161,6 +162,6 @@ rc=$?
 set -e
 case "$rc" in
   0) exit 0 ;;
-  64) fail 12 "the review logic at ${label} does not support this plugin (LOCAL_REVIEW_API=1)" ;;
+  64) fail 12 "the review logic at ${label} does not support this launcher (LOCAL_REVIEW_API=1)" ;;
   *) exit 1 ;;
 esac

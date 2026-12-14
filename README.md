@@ -47,6 +47,40 @@ summary. When the team enables live mode, that job can also approve the PR.
    [`examples/monorepo-caller.yml`](examples/monorepo-caller.yml).
 3. Merge. Reviews start once the config is on the default branch.
 
+## Local review
+
+A developer can run the same review on local changes before they open a PR. A
+launcher in the calling repository (for example a Claude Code skill) runs
+`scripts/local-bootstrap.sh` from the root of a checkout:
+
+```bash
+bash scripts/local-bootstrap.sh [--agent-dir PATH] [--ref REF] [--config NAME] \
+  [--base BRANCH] [--description FILE] [--model MODEL]
+```
+
+The bootstrap reads the caller workflow on the default branch and runs
+`scripts/local-review.sh` from the commit it pins, so the local review changes with
+every pin bump. The review runs in a separate, isolated `claude -p` session with the
+same prompt, rubric, skills and gate as CI. It posts nothing. It needs `bash`, `git`,
+`gh` (logged in), `jq`, `yq` v4, `perl` and `claude`.
+
+Exit codes (interface API 1): 0 review printed, 1 failed, 2 bad usage, 10 several
+configs (stdout lists `config=<name> workflow=<file>`; pick one with `--config`),
+11 no caller workflow, 12 the pinned release has no local review, 13 the pinned
+commit is not on `main`, 14 no git repository with a GitHub remote `origin`.
+
+| | CI | Local |
+| --- | --- | --- |
+| Diff | PR merge ref | merge-base with the base branch to the working tree, uncommitted changes included |
+| Pin and policy | merge ref / base tip | tip of `origin/<base>` |
+| PR description | yes | from the open PR if one exists, else `--description`, else none |
+| Settings | the action's, plus the repository's project settings | project settings only (user settings isolated) |
+| Tools | `gh pr view/diff`, Read, Grep, Glob, Edit | Read, Grep, Glob, Edit |
+| Model | `agent.model`, else the action default | `--model`, `agent.model`, the developer's Claude settings, the CLI default (a warning when it can differ) |
+| Dedup, masking, posting | yes | no |
+| Shadow mode | from the config | always on |
+| Credentials | Vault-wrapped key | the developer's own Claude login and cost |
+
 ## Repository layout
 
 | Path | Contents |
@@ -73,6 +107,8 @@ summary. When the team enables live mode, that job can also approve the PR.
 | `ai-review-build-body.sh` | decide | Puts the review body together: checklist, findings that are not shown inline, already-raised findings, details, footer, marker |
 | `ai-review-post-summary.sh` | decide | Posts a single COMMENT review (summary + inline comments, with a 422 fallback) |
 | `ai-review-approve.sh` / `ai-review-post-inline.sh` | decide | Live-mode approval after required checks pass |
+| `local-bootstrap.sh` / `local-review.sh` | local | Local review: finds the pin, gets that commit and runs the review on local changes (see [Local review](#local-review)) |
+| `local-context.sh` | local | Writes the local diff, the changed-file list and the PR facts for a local review |
 
 ## Development
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs one pr-review-agent review on the developer's local changes, before a PR
 # exists, and prints the summary the bot would post. Advisory only: it never
-# posts, labels or approves. Started by the plugin's bootstrap.sh.
+# posts, labels or approves. Started by scripts/local-bootstrap.sh.
 #
 # It reuses the CI scripts of this checkout (AGENT_DIR): load-config.sh (team
 # config from the default branch), load-policy.sh (rubric and skills at the base
