@@ -50,3 +50,19 @@ test('FOLD_INLINE with fallback lines prints the notice and the lines', () => {
   assert.ok(out.includes('- `a.js:3` - x'), out);
   assert.ok(out.includes('<summary>💬 1 finding not shown inline</summary>'), out);
 });
+
+test('LOCAL_REVIEW titles the block Findings and prints no fallback notice', () => {
+  const out = build(
+    {
+      'findings-other.md': '💭 note\n',
+      'findings-other-count': '1',
+      'inline-fallback.md': '- `a.js:3` - x\n',
+      'body-details.md': 'D\n',
+    },
+    { FOLD_INLINE: 'true', LOCAL_REVIEW: 'true' },
+  );
+  assert.ok(out.includes('<summary>💬 2 findings</summary>'), out);
+  assert.ok(!out.includes('not shown inline'), out);
+  assert.ok(!out.includes('could not be posted'), out);
+  assert.ok(out.includes('- `a.js:3` - x'), out);
+});

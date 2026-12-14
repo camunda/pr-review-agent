@@ -27,6 +27,8 @@ set -euo pipefail
 fold="${FOLD_INLINE:-false}"
 extras="${WITH_EXTRAS:-true}"
 opt_in_label="${OPT_IN_LABEL:-ai-review}"
+# A local review posts no inline comments: every finding is in this body.
+local_review="${LOCAL_REVIEW:-false}"
 
 # "1 finding" / "3 findings"
 findings_word() { if [ "$1" = "1" ]; then echo "1 finding"; else echo "$1 findings"; fi; }
@@ -49,10 +51,12 @@ if [ "$other" = "true" ] || [ "$fb" = "true" ]; then
   n_other=${n_other:-0}
   n_fb=0
   [ "$fb" = "true" ] && n_fb=$(grep -c '^- `' inline-fallback.md || true)
+  suffix=" not shown inline"
+  [ "$local_review" = "true" ] && suffix=""
   if [ "$other" = "true" ] && [ "$n_other" -eq 0 ]; then
-    title="💬 Findings that are not shown inline"
+    title="💬 Findings${suffix:+ that are${suffix}}"
   else
-    title="💬 $(findings_word $(( n_other + n_fb ))) not shown inline"
+    title="💬 $(findings_word $(( n_other + n_fb )))${suffix}"
   fi
   echo "<details>"
   echo "<summary>${title}</summary>"
@@ -62,8 +66,10 @@ if [ "$other" = "true" ] || [ "$fb" = "true" ]; then
     echo ""
   fi
   if [ "$fb" = "true" ]; then
-    echo "> These line-specific findings could not be posted as inline comments (for example, a line outside the diff), so they are listed here:"
-    echo ""
+    if [ "$local_review" != "true" ]; then
+      echo "> These line-specific findings could not be posted as inline comments (for example, a line outside the diff), so they are listed here:"
+      echo ""
+    fi
     cat inline-fallback.md
     echo ""
   fi

@@ -122,6 +122,8 @@ test('prints the body with the gate escalation and the findings', () => {
   assert.match(r.stdout, /❌ Inline problem in a\.js\./);
   assert.match(r.stdout, /\$0\.50/);
   assert.ok(!r.stdout.includes('<!-- ai-review'), 'no calibration marker');
+  assert.match(r.stdout, /Local run: nothing is posted or approved\./);
+  assert.match(r.stdout, /Details — \[LOCAL\] /);
   assert.strictEqual(fs.readFileSync(path.join(s.dir, 'ai-review', 'body.md'), 'utf8').trim(), r.stdout.trim());
   assert.ok(!fs.existsSync(path.join(s.dir, '.policy')), '.policy/ is removed after the run');
 });

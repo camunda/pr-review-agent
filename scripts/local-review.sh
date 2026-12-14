@@ -208,11 +208,12 @@ cp ai-review/verdict.json "$WORK/decide/ai-review/verdict.json"
 (
   cd "$WORK/decide"
   GATE_ESCALATE=$(gate escalate) GATE_REASON=$(gate reason) GATE_MATCH=$(gate match) GATE_MATCHES=$(gate matches) \
-  SHADOW_MODE=true RUBRIC_FILE="$REPO_ROOT/.policy/rubric.md" CONFIG_NAME="$CONFIG_NAME" \
+  SHADOW_MODE=true LOCAL_REVIEW=true CONFIG_SHADOW_MODE=$(jq -r '.shadow_mode' "$CONFIG_FILE") \
+  RUBRIC_FILE="$REPO_ROOT/.policy/rubric.md" CONFIG_NAME="$CONFIG_NAME" \
   GITHUB_OUTPUT="$WORK/final.out" bash "$S/ai-review-compute-verdict.sh" >&2
   # No calibration marker: nothing is posted.
   : > summary-marker.md
-  FOLD_INLINE=true WITH_EXTRAS=true SHOW_TIP=false \
+  FOLD_INLINE=true WITH_EXTRAS=true SHOW_TIP=false LOCAL_REVIEW=true \
   CONFIG_MODEL="$config_model" AGENT_MODEL=$(run_info model) AGENT_CLAUDE_CODE_VERSION=$(run_info claude_code_version) \
   AGENT_COST_USD=$(run_info cost_usd) bash "$S/ai-review-build-body.sh" > "$WORK/body.md"
 ) || die "could not build the review summary"
