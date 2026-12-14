@@ -22,7 +22,8 @@
 # Needs: git, gh (logged in), jq, yq v4, perl, claude.
 #
 # Output: the review body on stdout (also in ai-review/body.md), logs on stderr.
-# ai-review/verdict.json stays for the next steps. Exit 0 when the review is
+# ai-review/verdict.json and the agent's session (ai-review/transcript.jsonl)
+# stay for the next steps and for debugging. Exit 0 when the review is
 # printed (or there is nothing to review), 1 on any failure.
 set -euo pipefail
 
@@ -123,13 +124,13 @@ claude_args=(
 [ -z "$model" ] || claude_args+=(--model "$model")
 echo "local-review: running the review agent (this can take several minutes)" >&2
 set +e
-"$CLAUDE_BIN" "${claude_args[@]}" > "$WORK/transcript.jsonl"
+"$CLAUDE_BIN" "${claude_args[@]}" > ai-review/transcript.jsonl
 rc=$?
 set -e
-[ "$rc" -eq 0 ] || die "claude exited with $rc"
-[ -s ai-review/verdict.json ] || die "the agent wrote no ai-review/verdict.json"
+[ "$rc" -eq 0 ] || die "claude exited with $rc; see ai-review/transcript.jsonl"
+[ -s ai-review/verdict.json ] || die "the agent wrote no ai-review/verdict.json; see ai-review/transcript.jsonl"
 
-EXECUTION_FILE="$WORK/transcript.jsonl" GITHUB_OUTPUT="$WORK/run-info.out" bash "$S/ai-review-run-info.sh" >&2 || true
+EXECUTION_FILE="$REPO_ROOT/ai-review/transcript.jsonl" GITHUB_OUTPUT="$WORK/run-info.out" bash "$S/ai-review-run-info.sh" >&2 || true
 run_info() { sed -n "s/^$1=//p" "$WORK/run-info.out" 2>/dev/null | head -n1; }
 
 # --- 7. Deterministic gate -------------------------------------------------------

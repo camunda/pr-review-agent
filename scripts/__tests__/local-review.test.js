@@ -182,6 +182,14 @@ test('no verdict file fails the run', () => {
   assert.match(r.stderr, /the agent wrote no ai-review\/verdict\.json/);
 });
 
+test('keeps the agent transcript and names it when there is no verdict', () => {
+  const s = setup({ stub: 'noverdict' });
+  const r = review(s);
+  const transcript = path.join(s.dir, 'ai-review', 'transcript.jsonl');
+  assert.match(fs.readFileSync(transcript, 'utf8'), /"type":"result"/);
+  assert.match(r.stderr, /ai-review\/transcript\.jsonl/);
+});
+
 test('refuses a foreign .policy/', () => {
   const s = setup();
   write(s.dir, '.policy/x', 'mine\n');
