@@ -37,6 +37,21 @@ S="${AGENT_DIR}/scripts"
 
 die() { echo "local-review: $*" >&2; exit 1; }
 
+# Fetches branch $1 into refs/remotes/origin/$1. When git cannot reach origin
+# (for example an SSH remote without a loaded key), it fetches from the GitHub
+# URL $2 over HTTPS with the developer's gh login instead.
+fetch_branch() {
+  local ref="+refs/heads/$1:refs/remotes/origin/$1" err
+  err=$(GIT_TERMINAL_PROMPT=0 git fetch --quiet origin "$ref" 2>&1 >/dev/null) && return 0
+  if [ -n "${2:-}" ] && GIT_TERMINAL_PROMPT=0 git -c credential.helper= \
+      -c 'credential.helper=!gh auth git-credential' fetch --quiet "$2" "$ref" 2>/dev/null; then
+    echo "local-review: git fetch origin failed; fetched $1 from $2 with your gh login instead" >&2
+    return 0
+  fi
+  echo "$err" >&2
+  return 1
+}
+
 top=$(git rev-parse --show-toplevel 2>/dev/null) || die "not inside a git repository"
 cd "$top"
 REPO_ROOT=$PWD
@@ -71,7 +86,7 @@ for line in /ai-review/ /.policy/; do
 done
 
 # --- 1. Repository facts and base branch -------------------------------------
-repo_json=$(gh repo view --json nameWithOwner,defaultBranchRef) \
+repo_json=$(gh repo view --json nameWithOwner,defaultBranchRef,url) \
   || die "gh repo view failed; is gh installed and logged in (gh auth login)?"
 GITHUB_REPOSITORY=$(jq -r '.nameWithOwner' <<<"$repo_json")
 DEFAULT_BRANCH=$(jq -r '.defaultBranchRef.name' <<<"$repo_json")
@@ -91,8 +106,7 @@ else
 fi
 git check-ref-format "refs/heads/$base" || die "invalid base branch '$base'"
 
-git fetch --quiet origin "+refs/heads/${base}:refs/remotes/origin/${base}" \
-  || die "could not fetch origin/${base}"
+fetch_branch "$base" "$(jq -r '.url // ""' <<<"$repo_json")" || die "could not fetch origin/${base}"
 BASE_SHA=$(git rev-parse --verify "refs/remotes/origin/${base}^{commit}")
 DIFF_BASE=$(git merge-base "$BASE_SHA" HEAD) || die "no merge-base between HEAD and origin/${base}"
 

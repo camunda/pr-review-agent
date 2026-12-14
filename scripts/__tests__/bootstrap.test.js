@@ -71,13 +71,14 @@ function setup(opts = {}) {
   // The working tree pins something else: bootstrap must read origin/main.
   if (workflows['ai-pr-review.yml']) write(dir, '.github/workflows/ai-pr-review.yml', caller(SHA_FORK));
   if (opts.noOrigin) git(dir, 'remote', 'remove', 'origin');
+  if (opts.brokenOrigin) git(dir, 'remote', 'set-url', 'origin', '/nonexistent/origin.git');
 
   const okTgz = tarball(root, 'ok', { withScript: true });
   const oldTgz = tarball(root, 'old', { withScript: false });
   const ghLog = path.join(root, 'gh.log');
   const bin = ghStubDir(`echo "$*" >> '${ghLog}'
 case "$*" in
-  "repo view --json defaultBranchRef") echo '{"defaultBranchRef":{"name":"main"}}' ;;
+  "repo view --json defaultBranchRef,url") echo '{"defaultBranchRef":{"name":"main"},"url":"${origin}"}' ;;
   "api repos/camunda/pr-review-agent/compare/main...${SHA_OK} --jq .status") echo behind ;;
   "api repos/camunda/pr-review-agent/compare/main...${SHA_OLD} --jq .status") echo behind ;;
   "api repos/camunda/pr-review-agent/compare/main...${SHA_FORK} --jq .status") echo diverged ;;
@@ -204,4 +205,12 @@ test('an unknown option -> exit 2 with usage', () => {
   const r = boot(s, ['--nope']);
   assert.strictEqual(r.status, 2);
   assert.match(r.stderr, /usage: bootstrap\.sh/);
+});
+
+test('falls back to the gh repository URL when git cannot fetch origin', () => {
+  const s = setup({ brokenOrigin: true });
+  const r = boot(s);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.strictEqual(r.vars.CONFIG_NAME, 'team');
+  assert.match(r.stderr, /git fetch origin failed; fetched main from .* with your gh login instead/);
 });

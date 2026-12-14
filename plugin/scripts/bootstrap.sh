@@ -35,6 +35,21 @@ usage() {
 }
 fail() { local code=$1; shift; echo "local-review: $*" >&2; exit "$code"; }
 
+# Fetches branch $1 into refs/remotes/origin/$1. When git cannot reach origin
+# (for example an SSH remote without a loaded key), it fetches from the GitHub
+# URL $2 over HTTPS with the developer's gh login instead.
+fetch_branch() {
+  local ref="+refs/heads/$1:refs/remotes/origin/$1" err
+  err=$(GIT_TERMINAL_PROMPT=0 git fetch --quiet origin "$ref" 2>&1 >/dev/null) && return 0
+  if [ -n "${2:-}" ] && GIT_TERMINAL_PROMPT=0 git -c credential.helper= \
+      -c 'credential.helper=!gh auth git-credential' fetch --quiet "$2" "$ref" 2>/dev/null; then
+    echo "local-review: git fetch origin failed; fetched $1 from $2 with your gh login instead" >&2
+    return 0
+  fi
+  echo "$err" >&2
+  return 1
+}
+
 agent_dir="" ref="" config="" base="" description=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -64,10 +79,10 @@ case "$origin_url" in
   *) fail 14 "local review needs a git repository with a GitHub remote 'origin' (origin is $origin_url)" ;;
 esac
 
-default=$(gh repo view --json defaultBranchRef | jq -r '.defaultBranchRef.name') \
+repo_json=$(gh repo view --json defaultBranchRef,url) \
   || fail 1 "gh repo view failed; is gh installed and logged in (gh auth login)?"
-git fetch --quiet origin "+refs/heads/${default}:refs/remotes/origin/${default}" \
-  || fail 1 "could not fetch origin/${default}"
+default=$(jq -r '.defaultBranchRef.name' <<<"$repo_json")
+fetch_branch "$default" "$(jq -r '.url // ""' <<<"$repo_json")" || fail 1 "could not fetch origin/${default}"
 
 # --- 1. Callers: "<workflow>\t<ref>\t<config>\t<version comment>" -------------
 callers=""

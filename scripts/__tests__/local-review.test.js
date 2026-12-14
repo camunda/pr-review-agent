@@ -71,7 +71,7 @@ function setup(opts = {}) {
     : 'echo "no pull requests found" >&2; exit 1';
   const bin = ghStubDir(`echo "$*" >> '${ghLog}'
 case "$*" in
-  "repo view --json nameWithOwner,defaultBranchRef") echo '{"nameWithOwner":"acme/widgets","defaultBranchRef":{"name":"main"}}' ;;
+  "repo view --json nameWithOwner,defaultBranchRef,url") echo '{"nameWithOwner":"acme/widgets","defaultBranchRef":{"name":"main"},"url":"${origin}"}' ;;
   "pr view --json baseRefName,title,body,author,labels,state") ${prView} ;;
   "auth token") echo x ;;
   *"repos/acme/widgets/contents/.github/pr-review-agent/team.yml?ref=main"*) cat '${yaml}' ;;
@@ -97,6 +97,8 @@ echo '{"type":"result","total_cost_usd":0.5}'
     LOCAL_REVIEW_API: '1', AGENT_DIR: ROOT, CONFIG_NAME: 'team', AGENT_REF_LABEL: 'local checkout (NOT the pin)',
     CLAUDE_BIN: claude, PATH: `${bin}:${process.env.PATH}`,
   };
+  // An origin git cannot reach (for example SSH without a loaded key).
+  if (opts.brokenOrigin) git(dir, 'remote', 'set-url', 'origin', '/nonexistent/origin.git');
   return { dir, env, ghLog, claudeLog };
 }
 
@@ -286,4 +288,12 @@ test('ignores a closed or merged PR', () => {
   const pr = JSON.parse(fs.readFileSync(path.join(s.dir, 'ai-review', 'local-pr.json'), 'utf8'));
   assert.strictEqual(pr.hasPullRequest, false);
   assert.strictEqual(pr.body, '');
+});
+
+test('falls back to the gh repository URL when git cannot fetch origin', () => {
+  const s = setup({ brokenOrigin: true });
+  const r = review(s);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.match(r.stderr, /git fetch origin failed; fetched main from .* with your gh login instead/);
+  assert.match(r.stdout, /db migration/);
 });
