@@ -19,7 +19,9 @@ Do not review the code yourself, and do not add your own findings to its result.
 
    Options: `--agent-dir PATH` (use a local pr-review-agent checkout instead of
    the pinned commit), `--ref REF` (a pr-review-agent branch, tag or SHA),
-   `--config NAME`, `--base BRANCH`, `--description FILE`.
+   `--config NAME`, `--base BRANCH`, `--description FILE`, `--model MODEL`
+   (overrides the config's `agent.model`; the header then says the run
+   differs from CI).
 
 2. Wait for it to finish, then act on the exit code:
 

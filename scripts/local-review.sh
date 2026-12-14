@@ -18,7 +18,11 @@
 #   BASE_BRANCH       base branch when the current branch has no open PR
 #                     (default: the repository's default branch)
 #   DESCRIPTION_FILE  PR description to review with when there is no PR
+#   LOCAL_REVIEW_MODEL  model for the agent; wins over agent.model (the header
+#                     then says the run differs from CI)
 #   CLAUDE_BIN        the Claude Code binary (default: claude)
+#   CLAUDE_CONFIG_DIR where the developer's Claude settings live (default:
+#                     ~/.claude); their `model` is used when the config sets none
 # Needs: git, gh (logged in), jq, yq v4, perl, claude.
 #
 # Output: the review body on stdout (also in ai-review/body.md), logs on stderr.
@@ -115,7 +119,32 @@ CONFIG_FILE="$WORK/config.json"
 RESOLVED_CONFIG="$CONFIG_FILE" GITHUB_OUTPUT="$WORK/config.out" CONFIG_NAME="$CONFIG_NAME" AGENT_DIR="$AGENT_DIR" \
   bash "$S/load-config.sh" >&2 || die "could not load the team config '${CONFIG_NAME}'"
 [ -f "$CONFIG_FILE" ] || die "no config '.github/pr-review-agent/${CONFIG_NAME}.yml' on ${GITHUB_REPOSITORY}@${DEFAULT_BRANCH}"
-model=$(jq -r '.agent.model // ""' "$CONFIG_FILE")
+config_model=$(jq -r '.agent.model // ""' "$CONFIG_FILE")
+
+# Model: --model (LOCAL_REVIEW_MODEL) > agent.model > the developer's Claude
+# settings > the CLI default. The nested session loads no user settings
+# (--setting-sources project) and gets no inherited ANTHROPIC_MODEL, so the
+# user's default model is passed explicitly.
+user_settings="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
+user_model=""
+[ ! -f "$user_settings" ] || user_model=$(jq -r '.model // "" | strings' "$user_settings" 2>/dev/null || true)
+no_config_model="may differ from CI: the config sets no agent.model"
+if [ -n "${LOCAL_REVIEW_MODEL:-}" ]; then
+  model=$LOCAL_REVIEW_MODEL
+  if [ -n "$config_model" ]; then
+    model_note="⚠️ model ${model} (from --model); differs from CI: the config sets ${config_model}"
+  else
+    model_note="⚠️ model ${model} (from --model); ${no_config_model}"
+  fi
+elif [ -n "$config_model" ]; then
+  model=$config_model model_note=""
+elif [ -n "$user_model" ]; then
+  model=$user_model model_note="⚠️ model ${model} (from your Claude settings); ${no_config_model}"
+else
+  model="" model_note="⚠️ model ${no_config_model}"
+fi
+model_re='^[][A-Za-z0-9._:-]{1,100}$'
+[ -z "$model" ] || [[ "$model" =~ $model_re ]] || die "invalid model '${model}'"
 
 # --- 3. Policy (base branch tip, like CI) -------------------------------------
 CONFIG_FILE="$CONFIG_FILE" AGENT_DIR="$AGENT_DIR" BASE_SHA="$BASE_SHA" DEFAULT_BRANCH="$DEFAULT_BRANCH" \
@@ -154,7 +183,7 @@ claude_args=(
 [ -z "$model" ] || claude_args+=(--model "$model")
 echo "local-review: running the review agent (this can take several minutes)" >&2
 set +e
-"$CLAUDE_BIN" "${claude_args[@]}" > ai-review/transcript.jsonl
+env -u ANTHROPIC_MODEL "$CLAUDE_BIN" "${claude_args[@]}" > ai-review/transcript.jsonl
 rc=$?
 set -e
 [ "$rc" -eq 0 ] || die "claude exited with $rc; see ai-review/transcript.jsonl"
@@ -179,13 +208,13 @@ cp ai-review/verdict.json "$WORK/decide/ai-review/verdict.json"
   # No calibration marker: nothing is posted.
   : > summary-marker.md
   FOLD_INLINE=true WITH_EXTRAS=true SHOW_TIP=false \
-  CONFIG_MODEL="$model" AGENT_MODEL=$(run_info model) AGENT_CLAUDE_CODE_VERSION=$(run_info claude_code_version) \
+  CONFIG_MODEL="$config_model" AGENT_MODEL=$(run_info model) AGENT_CLAUDE_CODE_VERSION=$(run_info claude_code_version) \
   AGENT_COST_USD=$(run_info cost_usd) bash "$S/ai-review-build-body.sh" > "$WORK/body.md"
 ) || die "could not build the review summary"
 
 {
   echo "Local review · config ${CONFIG_NAME} · pr-review-agent ${AGENT_REF_LABEL} · base ${base}"
-  [ -n "$model" ] || echo "⚠️ model may differ from CI: the config sets no agent.model"
+  [ -z "$model_note" ] || echo "$model_note"
   echo
   cat "$WORK/body.md"
 } > ai-review/body.md

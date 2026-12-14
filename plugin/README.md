@@ -30,7 +30,8 @@ caller workflow pins, and that pin must be a release that contains
 Options: `--agent-dir PATH`, `--ref REF` (a pr-review-agent branch, tag or SHA,
 not checked against main), `--config NAME` (when the repository has several
 configs), `--base BRANCH` (when there is no PR yet and the base is not the default
-branch), `--description FILE` (a draft PR description).
+branch), `--description FILE` (a draft PR description), `--model MODEL` (wins
+over the config's `agent.model`).
 
 The script also runs without Claude Code: `bash plugin/scripts/bootstrap.sh …`.
 
@@ -45,7 +46,7 @@ The script also runs without Claude Code: `bash plugin/scripts/bootstrap.sh …`
 | Settings | the action's, plus the repo's project settings | project settings only; no hooks, no MCP servers, only the tools Read, Grep, Glob, Edit, Write |
 | Dedup, masking, posting | yes | no |
 | Shadow mode | from config | always on |
-| Model | `agent.model`, else the action's default | `agent.model`, else your default (the header warns) |
+| Model | `agent.model`, else the action's default | `--model`, else `agent.model`, else `model` from your `~/.claude/settings.json`, else the CLI default (the header warns when it may differ from CI) |
 | Credentials | Vault-wrapped key | your own Claude login, at your cost |
 
 Output files stay in `ai-review/` (`body.md`, `verdict.json`, and the agent's

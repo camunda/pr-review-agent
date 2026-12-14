@@ -13,7 +13,7 @@
 #   5. Run its scripts/local-review.sh (interface LOCAL_REVIEW_API=1).
 #
 # usage: bootstrap.sh [--agent-dir PATH] [--ref REF] [--config NAME]
-#                     [--base BRANCH] [--description FILE]
+#                     [--base BRANCH] [--description FILE] [--model MODEL]
 #
 # Exit codes (the skill relies on them):
 #   0   review printed (or nothing to review)
@@ -30,7 +30,7 @@ AGENT_REPO=camunda/pr-review-agent
 USES_RE='^camunda/pr-review-agent/\.github/workflows/pr-review\.yml@'
 
 usage() {
-  echo "usage: bootstrap.sh [--agent-dir PATH] [--ref REF] [--config NAME] [--base BRANCH] [--description FILE]" >&2
+  echo "usage: bootstrap.sh [--agent-dir PATH] [--ref REF] [--config NAME] [--base BRANCH] [--description FILE] [--model MODEL]" >&2
   exit 2
 }
 fail() { local code=$1; shift; echo "local-review: $*" >&2; exit "$code"; }
@@ -50,14 +50,14 @@ fetch_branch() {
   return 1
 }
 
-agent_dir="" ref="" config="" base="" description=""
+agent_dir="" ref="" config="" base="" description="" model=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --agent-dir|--ref|--config|--base|--description)
+    --agent-dir|--ref|--config|--base|--description|--model)
       [ $# -ge 2 ] || usage
       case "$1" in
         --agent-dir) agent_dir=$2 ;; --ref) ref=$2 ;; --config) config=$2 ;;
-        --base) base=$2 ;; --description) description=$2 ;;
+        --base) base=$2 ;; --description) description=$2 ;; --model) model=$2 ;;
       esac
       shift 2 ;;
     -h|--help) usage ;;
@@ -156,7 +156,7 @@ fi
 # --- 5. Run -------------------------------------------------------------------------
 set +e
 LOCAL_REVIEW_API=1 AGENT_DIR="$logic" CONFIG_NAME="$config" AGENT_REF_LABEL="$label" \
-  BASE_BRANCH="$base" DESCRIPTION_FILE="$description" bash "${logic}/scripts/local-review.sh"
+  BASE_BRANCH="$base" DESCRIPTION_FILE="$description" LOCAL_REVIEW_MODEL="$model" bash "${logic}/scripts/local-review.sh"
 rc=$?
 set -e
 case "$rc" in

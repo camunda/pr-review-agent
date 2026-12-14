@@ -85,6 +85,7 @@ esac`);
   const stub = opts.stub || 'ok';
   fs.writeFileSync(claude, `#!/usr/bin/env bash
 printf '%s\\n' "$@" > '${claudeLog}'
+echo "ANTHROPIC_MODEL=\${ANTHROPIC_MODEL:-}" > '${claudeLog}.env'
 ${stub === 'fail' ? 'exit 3' : ''}
 ${stub === 'ok' || stub === 'wipe' ? `cp '${verdictFile}' ai-review/verdict.json` : ''}
 ${stub === 'wipe' ? ': > ai-review/changed-files.txt' : ''}
@@ -93,7 +94,12 @@ echo '{"type":"result","total_cost_usd":0.5}'
 `);
   fs.chmodSync(claude, 0o755);
 
+  // The developer's Claude settings (user scope), empty unless opts.userModel.
+  const claudeConfig = path.join(root, 'claude-config');
+  fs.mkdirSync(claudeConfig);
+  if (opts.userModel) fs.writeFileSync(path.join(claudeConfig, 'settings.json'), JSON.stringify({ model: opts.userModel }));
   const env = {
+    CLAUDE_CONFIG_DIR: claudeConfig, ANTHROPIC_MODEL: '',
     LOCAL_REVIEW_API: '1', AGENT_DIR: ROOT, CONFIG_NAME: 'team', AGENT_REF_LABEL: 'local checkout (NOT the pin)',
     CLAUDE_BIN: claude, PATH: `${bin}:${process.env.PATH}`,
   };
@@ -157,6 +163,44 @@ test('warns when the config sets no agent.model', () => {
   const r = review(s);
   assert.ok(!fs.readFileSync(s.claudeLog, 'utf8').split('\n').includes('--model'));
   assert.match(r.stdout, /model may differ from CI: the config sets no agent\.model/);
+});
+
+test('uses the model from the Claude user settings when the config sets none', () => {
+  const s = setup({ userModel: 'opus' });
+  const r = review(s);
+  assert.strictEqual(r.status, 0, r.stderr);
+  const args = fs.readFileSync(s.claudeLog, 'utf8').split('\n');
+  assert.strictEqual(args[args.indexOf('--model') + 1], 'opus');
+  assert.match(r.stdout, /model opus \(from your Claude settings\); may differ from CI: the config sets no agent\.model/);
+});
+
+test('the config model wins over the Claude user settings', () => {
+  const s = setup({ model: 'claude-y', userModel: 'opus' });
+  const args = (review(s), fs.readFileSync(s.claudeLog, 'utf8').split('\n'));
+  assert.strictEqual(args[args.indexOf('--model') + 1], 'claude-y');
+});
+
+test('LOCAL_REVIEW_MODEL wins over the config and says so', () => {
+  const s = setup({ model: 'claude-y', userModel: 'opus' });
+  const r = review(s, { LOCAL_REVIEW_MODEL: 'claude-z' });
+  assert.strictEqual(r.status, 0, r.stderr);
+  const args = fs.readFileSync(s.claudeLog, 'utf8').split('\n');
+  assert.strictEqual(args[args.indexOf('--model') + 1], 'claude-z');
+  assert.match(r.stdout, /model claude-z \(from --model\); differs from CI: the config sets claude-y/);
+});
+
+test('an invalid LOCAL_REVIEW_MODEL is refused', () => {
+  const s = setup();
+  const r = review(s, { LOCAL_REVIEW_MODEL: 'x; rm -rf /' });
+  assert.strictEqual(r.status, 1);
+  assert.match(r.stderr, /invalid model/);
+});
+
+test('does not pass a parent ANTHROPIC_MODEL to the agent', () => {
+  const s = setup();
+  const r = review(s, { ANTHROPIC_MODEL: 'claude-sonnet-5-5' });
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.strictEqual(fs.readFileSync(`${s.claudeLog}.env`, 'utf8').trim(), 'ANTHROPIC_MODEL=');
 });
 
 test('nothing to review: no claude call', () => {

@@ -44,6 +44,7 @@ echo "AGENT_REF_LABEL=$AGENT_REF_LABEL"
 echo "AGENT_DIR=$AGENT_DIR"
 echo "BASE_BRANCH=\${BASE_BRANCH:-}"
 echo "DESCRIPTION_FILE=\${DESCRIPTION_FILE:-}"
+echo "LOCAL_REVIEW_MODEL=\${LOCAL_REVIEW_MODEL:-}"
 echo "PWD=$PWD"
 `);
   }
@@ -213,4 +214,11 @@ test('falls back to the gh repository URL when git cannot fetch origin', () => {
   assert.strictEqual(r.status, 0, r.stderr);
   assert.strictEqual(r.vars.CONFIG_NAME, 'team');
   assert.match(r.stderr, /git fetch origin failed; fetched main from .* with your gh login instead/);
+});
+
+test('--model is passed on as LOCAL_REVIEW_MODEL', () => {
+  const s = setup();
+  const r = boot(s, ['--model', 'opus']);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.strictEqual(r.vars.LOCAL_REVIEW_MODEL, 'opus');
 });
