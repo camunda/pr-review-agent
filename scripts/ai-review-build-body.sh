@@ -42,7 +42,7 @@ fi
 other=false
 [ -s findings-other.md ] && grep -q '[^[:space:]]' findings-other.md && other=true
 fb=false
-[ "$fold" = "true" ] && [ -s inline-fallback.md ] && fb=true
+[ "$fold" = "true" ] && [ -s inline-fallback.md ] && grep -q '^- ' inline-fallback.md && fb=true
 if [ "$other" = "true" ] || [ "$fb" = "true" ]; then
   n_other=0
   [ -s findings-other-count ] && n_other=$(tr -dc '0-9' < findings-other-count)
