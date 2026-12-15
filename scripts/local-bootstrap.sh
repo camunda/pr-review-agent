@@ -5,7 +5,8 @@
 # this repository's caller workflow pins, which is exactly what CI runs for it,
 # or from a local checkout (--agent-dir).
 #
-#   1. Find the caller on origin/<default branch> (not the working tree: CI runs
+#   1. Find the caller on the default branch of the repository that gh selects
+#      (fetched into refs/local-review/<default>; not the working tree: CI runs
 #      the caller from the merge ref, so a pin bumped there applies here too).
 #   2. Pick the logic: --agent-dir, --ref, or the pin.
 #   3. Check that the pinned commit is on main of camunda/pr-review-agent (the
@@ -77,25 +78,25 @@ esac
 repo_json=$(gh repo view --json defaultBranchRef,url) \
   || fail 1 "gh repo view failed; is gh installed and logged in (gh auth login)?"
 default=$(jq -r '.defaultBranchRef.name' <<<"$repo_json")
-fetch_branch "$default" "$(jq -r '.url // ""' <<<"$repo_json")" || fail 1 "could not fetch origin/${default}"
+fetch_branch "$default" "$(jq -r '.url // ""' <<<"$repo_json")" || fail 1 "could not fetch the default branch '${default}'"
 
 # --- 1. Callers: "<workflow>\t<ref>\t<config>\t<version comment>" -------------
 callers=""
 while IFS= read -r wf; do
   case "$wf" in *.yml|*.yaml) ;; *) continue ;; esac
-  rows=$(git show "origin/${default}:${wf}" | yq -r "
+  rows=$(git show "refs/local-review/${default}:${wf}" | yq -r "
     .jobs[] | select((.uses // \"\") | test(\"${USES_RE}\"))
     | [.uses, (.with.config // \"\"), (.uses | line_comment)] | @tsv" 2>/dev/null) || continue
   while IFS=$'\t' read -r uses cfg comment; do
     [ -n "$uses" ] || continue
     callers+="${wf}"$'\t'"${uses#*@}"$'\t'"${cfg}"$'\t'"${comment}"$'\n'
   done <<<"$rows"
-done < <(git ls-tree --name-only "origin/${default}" .github/workflows/)
+done < <(git ls-tree --name-only "refs/local-review/${default}" .github/workflows/)
 
 [ -z "$config" ] || callers=$(awk -F'\t' -v c="$config" '$3 == c' <<<"$callers")
 callers=$(grep . <<<"$callers" || true)
 if [ -z "$callers" ]; then
-  fail 11 "no workflow on origin/${default} calls ${AGENT_REPO}${config:+ with config '$config'}"
+  fail 11 "no workflow on the default branch '${default}' calls ${AGENT_REPO}${config:+ with config '$config'}"
 fi
 if [ "$(wc -l <<<"$callers")" -gt 1 ]; then
   awk -F'\t' '{ print "config=" $3 " workflow=" $1 }' <<<"$callers"

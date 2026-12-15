@@ -38,7 +38,8 @@ function write(dir, rel, content) {
  */
 function setup(opts = {}) {
   const root = tmpdir('lrev');
-  const origin = path.join(root, 'origin.git');
+  fs.mkdirSync(path.join(root, 'acme'));
+  const origin = path.join(root, 'acme', 'widgets.git');
   const dir = path.join(root, 'work');
   git(root, 'init', '-q', '--bare', '-b', 'main', origin);
   git(root, 'clone', '-q', origin, dir);
@@ -78,7 +79,7 @@ function setup(opts = {}) {
   fs.writeFileSync(prList, JSON.stringify(prs));
   const bin = ghStubDir(`echo "$*" >> '${ghLog}'
 case "$*" in
-  "repo view --json nameWithOwner,defaultBranchRef,url") echo '{"nameWithOwner":"acme/widgets","defaultBranchRef":{"name":"main"},"url":"${origin}"}' ;;
+  "repo view --json nameWithOwner,defaultBranchRef,url") echo '{"nameWithOwner":"acme/widgets","defaultBranchRef":{"name":"main"},"url":"https://github.com/acme/widgets"}' ;;
   "pr view"*) echo 'no pull requests found for branch "acme:feature/x"' >&2; exit 1 ;;
   "pr list --repo acme/widgets --head feature/x --state open --json "*) ${opts.prListFail ? 'echo "HTTP 502" >&2; exit 1' : `cat '${prList}'`} ;;
   "auth token") echo x ;;
@@ -116,9 +117,34 @@ echo '{"type":"result","total_cost_usd":0.5}'
     LOCAL_REVIEW_API: '1', AGENT_DIR: ROOT, CONFIG_NAME: 'team', AGENT_REF_LABEL: 'local checkout (NOT the pin)',
     CLAUDE_BIN: claude, PATH: `${bin}:${process.env.PATH}`,
   };
-  // An origin git cannot reach (for example SSH without a loaded key).
-  if (opts.brokenOrigin) git(dir, 'remote', 'set-url', 'origin', '/nonexistent/origin.git');
-  return { dir, env, ghLog, claudeLog };
+  const remotes = githubRemotes(root, dir, opts);
+  return { dir, env, ghLog, claudeLog, ...remotes };
+}
+
+/**
+ * GitHub-style remote URLs that git maps to the local bare repositories, so the
+ * scripts can compare them: https://github.com/acme/widgets is the repository
+ * gh selects. opts.brokenOrigin: origin is that repository over SSH, which git
+ * cannot reach. opts.forkOrigin: origin is a stale fork (someone/widgets) while
+ * acme/widgets moved on.
+ */
+function githubRemotes(root, dir, opts) {
+  git(dir, 'config', `url.${root}/acme/.insteadOf`, 'https://github.com/acme/');
+  git(dir, 'remote', 'set-url', 'origin', 'https://github.com/acme/widgets.git');
+  if (opts.brokenOrigin) {
+    git(dir, 'config', 'url./nonexistent/.insteadOf', 'git@github.com:');
+    git(dir, 'remote', 'set-url', 'origin', 'git@github.com:acme/widgets.git');
+  }
+  let upstreamMain = '';
+  if (opts.forkOrigin) {
+    fs.mkdirSync(path.join(root, 'someone'));
+    git(root, 'clone', '-q', '--bare', path.join(root, 'acme', 'widgets.git'), path.join(root, 'someone', 'widgets.git'));
+    upstreamMain = git(dir, 'commit-tree', 'origin/main^{tree}', '-p', 'origin/main', '-m', 'upstream moved on');
+    git(dir, 'push', '-q', path.join(root, 'acme', 'widgets.git'), `${upstreamMain}:refs/heads/main`);
+    git(dir, 'config', `url.${root}/someone/.insteadOf`, 'https://github.com/someone/');
+    git(dir, 'remote', 'set-url', 'origin', 'https://github.com/someone/widgets.git');
+  }
+  return { upstreamMain };
 }
 
 function review(s, extraEnv = {}) {
@@ -513,8 +539,31 @@ test('falls back to the gh repository URL when git cannot fetch origin', () => {
   assert.match(r.stdout, /db migration/);
 });
 
+test('fetches from the repository gh selects when origin is another one (a fork)', () => {
+  const s = setup({ forkOrigin: true });
+  const originMainBefore = git(s.dir, 'rev-parse', 'refs/remotes/origin/main');
+  const r = review(s);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.match(r.stderr, /origin is not acme\/widgets; fetched main from https:\/\/github\.com\/acme\/widgets with your gh login/);
+  const pr = JSON.parse(fs.readFileSync(path.join(s.dir, 'ai-review', 'local-pr.json'), 'utf8'));
+  assert.strictEqual(pr.baseRefOid, s.upstreamMain, 'the base comes from acme/widgets, not the stale fork');
+  assert.strictEqual(git(s.dir, 'rev-parse', 'refs/remotes/origin/main'), originMainBefore, "origin's refs are not touched");
+});
+
+test('adds its exclude lines on a new line when the exclude file has no final newline', () => {
+  const s = setup();
+  const exclude = path.join(s.dir, '.git', 'info', 'exclude');
+  fs.writeFileSync(exclude, 'gh_output_*\nprivate.env');
+  assert.strictEqual(review(s).status, 0);
+  const lines = fs.readFileSync(exclude, 'utf8').split('\n');
+  assert.ok(lines.includes('private.env'), lines.join('|'));
+  assert.ok(lines.includes('/ai-review/'), lines.join('|'));
+});
+
 test('skips the fetch of a base in LOCAL_REVIEW_FETCHED', () => {
   const s = setup({ brokenOrigin: true });
+  // An outer launcher fetched main already.
+  git(s.dir, 'update-ref', 'refs/local-review/main', 'refs/remotes/origin/main');
   const r = review(s, { LOCAL_REVIEW_FETCHED: 'main' });
   assert.strictEqual(r.status, 0, r.stderr);
   assert.doesNotMatch(r.stderr, /git fetch origin failed/);

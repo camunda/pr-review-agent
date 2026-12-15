@@ -98,6 +98,8 @@ touch "ai-review/$MARKER"
 exclude_file=$(git rev-parse --git-path info/exclude)
 mkdir -p "$(dirname "$exclude_file")"
 touch "$exclude_file"
+# A file without a final newline would join our first line to its last one.
+[ ! -s "$exclude_file" ] || [ -z "$(tail -c 1 "$exclude_file")" ] || echo >> "$exclude_file"
 for line in /ai-review/ /.policy/; do
   grep -qxF "$line" "$exclude_file" || echo "$line" >> "$exclude_file"
 done
@@ -137,9 +139,9 @@ else
 fi
 git check-ref-format "refs/heads/$base" || die "invalid base branch '$base'"
 
-fetch_branch "$base" "$(jq -r '.url // ""' <<<"$repo_json")" || die "could not fetch origin/${base}"
-BASE_SHA=$(git rev-parse --verify "refs/remotes/origin/${base}^{commit}")
-DIFF_BASE=$(git merge-base "$BASE_SHA" HEAD) || die "no merge-base between HEAD and origin/${base}"
+fetch_branch "$base" "$(jq -r '.url // ""' <<<"$repo_json")" || die "could not fetch the base branch '${base}'"
+BASE_SHA=$(git rev-parse --verify "refs/local-review/${base}^{commit}")
+DIFF_BASE=$(git merge-base "$BASE_SHA" HEAD) || die "no merge-base between HEAD and the base branch '${base}'"
 
 # --- 2. Config (default branch, like CI) -------------------------------------
 CONFIG_FILE="$WORK/config.json"
@@ -177,11 +179,13 @@ model_re='^[][A-Za-z0-9._:-]{1,100}$'
 [ -z "$model" ] || [[ "$model" =~ $model_re ]] || die "invalid model '${model}'"
 
 # --- 3. Policy (base branch tip, like CI) -------------------------------------
-# load-policy.sh falls back to origin/<default> for a file missing at the base;
-# fetch it here (through the HTTPS fallback if needed), not in load-policy.sh.
-fetch_branch "$DEFAULT_BRANCH" "$(jq -r '.url // ""' <<<"$repo_json")" || die "could not fetch origin/${DEFAULT_BRANCH}"
+# load-policy.sh falls back to the default branch for a file missing at the base;
+# fetch it here (from the repository gh selects), not in load-policy.sh.
+fetch_branch "$DEFAULT_BRANCH" "$(jq -r '.url // ""' <<<"$repo_json")" \
+  || die "could not fetch the default branch '${DEFAULT_BRANCH}'"
+DEFAULT_SHA=$(git rev-parse --verify "refs/local-review/${DEFAULT_BRANCH}^{commit}")
 CONFIG_FILE="$CONFIG_FILE" AGENT_DIR="$AGENT_DIR" BASE_SHA="$BASE_SHA" DEFAULT_BRANCH="$DEFAULT_BRANCH" \
-  LOAD_POLICY_SKIP_FETCH=1 bash "$S/load-policy.sh" >&2 || die "could not load the review policy"
+  LOAD_POLICY_SKIP_FETCH=1 LOAD_POLICY_DEFAULT_SHA="$DEFAULT_SHA" bash "$S/load-policy.sh" >&2 || die "could not load the review policy"
 touch ".policy/$MARKER"
 
 # --- 4. Review input ------------------------------------------------------------

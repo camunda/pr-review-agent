@@ -124,14 +124,18 @@ test('a repo rubric and skill missing at the PR base come from the default branc
   assert.match(res.stdout, /::warning::repo file '\.agents\/skills\/review\/SKILL\.md' not found at PR base/);
 });
 
-test('LOAD_POLICY_SKIP_FETCH reads the default branch from origin/<default>, without a fetch', () => {
+test('LOAD_POLICY_DEFAULT_SHA gives the default branch tip, without a fetch', () => {
   const { file, agentDir } = resolveConfig(REPO_POLICY);
   const r = repoWithStaleBase();
-  // The local review fetched origin/main already (maybe over HTTPS); origin itself is unreachable.
+  // The local review fetched the default branch already (maybe over HTTPS); origin itself is unreachable.
+  const defaultSha = git(r.dir, 'rev-parse', 'refs/remotes/origin/main');
   git(r.dir, 'remote', 'set-url', 'origin', '/nonexistent/origin.git');
   const res = runScript('load-policy.sh', {
     cwd: r.dir,
-    env: { CONFIG_FILE: file, AGENT_DIR: agentDir, BASE_SHA: r.base, DEFAULT_BRANCH: 'main', LOAD_POLICY_SKIP_FETCH: '1' },
+    env: {
+      CONFIG_FILE: file, AGENT_DIR: agentDir, BASE_SHA: r.base, DEFAULT_BRANCH: 'main',
+      LOAD_POLICY_SKIP_FETCH: '1', LOAD_POLICY_DEFAULT_SHA: defaultSha,
+    },
   });
   assert.strictEqual(res.status, 0, res.stdout + res.stderr);
   assert.strictEqual(fs.readFileSync(path.join(r.dir, '.policy/rubric.md'), 'utf8'), 'DEFAULT RUBRIC\n');

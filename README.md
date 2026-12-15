@@ -76,7 +76,7 @@ commit is not on `main`, 14 no git repository with a GitHub remote `origin`.
 | | CI | Local |
 | --- | --- | --- |
 | Diff | PR merge ref | merge-base with the base branch to the working tree, uncommitted and untracked (not ignored) files included; the header names their number |
-| Pin and policy | merge ref / base tip | tip of `origin/<base>` |
+| Pin and policy | merge ref / base tip | tip of `<base>` in the repository that `gh` selects (also when `origin` is a fork); kept in `refs/local-review/` |
 | PR description | yes | from the open PR of the branch in this repository (forks ignored), else the draft from `--description`, else none; the status line then says the description was not checked |
 | Settings | the action's, plus the repository's project settings | none: `--restricted` loads no user, project or local settings file; only the model is taken from the user settings |
 | Tools | `gh pr view/diff`, Read, Grep, Glob, Edit | Read, Grep, Glob, Edit |
@@ -103,7 +103,7 @@ Claude subscription or API key pays for it.
 `${XDG_CACHE_HOME:-~/.cache}/pr-review-agent/<sha>`, one folder per commit. Nothing
 removes old folders; `rm -rf ~/.cache/pr-review-agent` is always safe.
 
-**Why is the pin read from `origin/<default branch>`?** That is the pin every PR gets
+**Why is the pin read from the default branch?** That is the pin every PR gets
 once it is up to date with the base branch. On a branch that bumps the pin, CI uses
 the new pin but the local review does not; run it with `--ref <new sha>` there.
 

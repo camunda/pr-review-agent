@@ -57,7 +57,8 @@ echo "PWD=$PWD"
 /** opts: { workflows: {file: content} on origin/main, noOrigin } */
 function setup(opts = {}) {
   const root = tmpdir('boot');
-  const origin = path.join(root, 'origin.git');
+  fs.mkdirSync(path.join(root, 'acme'));
+  const origin = path.join(root, 'acme', 'widgets.git');
   const dir = path.join(root, 'work');
   git(root, 'init', '-q', '--bare', '-b', 'main', origin);
   git(root, 'clone', '-q', origin, dir);
@@ -72,15 +73,37 @@ function setup(opts = {}) {
   git(dir, 'checkout', '-q', '-b', 'feature/x');
   // The working tree pins something else: bootstrap must read origin/main.
   if (workflows['ai-pr-review.yml']) write(dir, '.github/workflows/ai-pr-review.yml', caller(SHA_FORK));
+  // GitHub-style URLs that git maps to local bare repositories (see
+  // local-review.test.js): gh selects acme/widgets.
+  git(dir, 'config', `url.${root}/acme/.insteadOf`, 'https://github.com/acme/');
+  git(dir, 'remote', 'set-url', 'origin', 'https://github.com/acme/widgets.git');
+  if (opts.brokenOrigin) {
+    git(dir, 'config', 'url./nonexistent/.insteadOf', 'git@github.com:');
+    git(dir, 'remote', 'set-url', 'origin', 'git@github.com:acme/widgets.git');
+  }
+  if (opts.forkOrigin) {
+    // A fork whose main pins another commit than acme/widgets.
+    fs.mkdirSync(path.join(root, 'someone'));
+    const fork = path.join(root, 'someone', 'widgets.git');
+    git(root, 'clone', '-q', '--bare', origin, fork);
+    const tmp = path.join(root, 'forkwork');
+    git(root, 'clone', '-q', fork, tmp);
+    git(tmp, 'config', 'user.email', 't@e');
+    git(tmp, 'config', 'user.name', 't');
+    write(tmp, '.github/workflows/ai-pr-review.yml', caller(SHA_OLD, 'team', ' # v2.1.0'));
+    git(tmp, 'commit', '-q', '-am', 'fork pins an old release');
+    git(tmp, 'push', '-q', 'origin', 'HEAD:main');
+    git(dir, 'config', `url.${root}/someone/.insteadOf`, 'https://github.com/someone/');
+    git(dir, 'remote', 'set-url', 'origin', 'https://github.com/someone/widgets.git');
+  }
   if (opts.noOrigin) git(dir, 'remote', 'remove', 'origin');
-  if (opts.brokenOrigin) git(dir, 'remote', 'set-url', 'origin', '/nonexistent/origin.git');
 
   const okTgz = tarball(root, 'ok', { withScript: true });
   const oldTgz = tarball(root, 'old', { withScript: false });
   const ghLog = path.join(root, 'gh.log');
   const bin = ghStubDir(`echo "$*" >> '${ghLog}'
 case "$*" in
-  "repo view --json defaultBranchRef,url") echo '{"defaultBranchRef":{"name":"main"},"url":"${origin}"}' ;;
+  "repo view --json defaultBranchRef,url") echo '{"defaultBranchRef":{"name":"main"},"url":"https://github.com/acme/widgets"}' ;;
   "api repos/camunda/pr-review-agent/compare/main...${SHA_OK} --jq .status") echo behind ;;
   "api repos/camunda/pr-review-agent/compare/main...${SHA_OLD} --jq .status") echo behind ;;
   "api repos/camunda/pr-review-agent/compare/main...${SHA_FORK} --jq .status") echo diverged ;;
@@ -150,7 +173,7 @@ test('no caller -> exit 11', () => {
   const s = setup({ workflows: { 'ci.yml': 'on: push\njobs: {}\n' } });
   const r = boot(s);
   assert.strictEqual(r.status, 11);
-  assert.match(r.stderr, /no workflow on origin\/main calls camunda\/pr-review-agent/);
+  assert.match(r.stderr, /no workflow on the default branch 'main' calls camunda\/pr-review-agent/);
 });
 
 test('a pin without scripts/local-review.sh -> exit 12', () => {
@@ -284,8 +307,17 @@ test('passes the fetched default branch on as LOCAL_REVIEW_FETCHED', () => {
   assert.strictEqual(r.vars.LOCAL_REVIEW_FETCHED, 'main');
 });
 
+test('reads the pin from the repository gh selects when origin is a fork', () => {
+  const s = setup({ forkOrigin: true });
+  const r = boot(s);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.strictEqual(r.vars.AGENT_REF_LABEL, 'aaaaaaa (pinned v9.9.9)');
+  assert.match(r.stderr, /origin is not acme\/widgets; fetched main from https:\/\/github\.com\/acme\/widgets/);
+});
+
 test('skips the fetch of a branch in LOCAL_REVIEW_FETCHED', () => {
   const s = setup({ brokenOrigin: true });
+  git(s.dir, 'update-ref', 'refs/local-review/main', 'refs/remotes/origin/main');
   const res = spawnSync('bash', [BOOTSTRAP], {
     cwd: s.dir, env: { ...s.env, LOCAL_REVIEW_FETCHED: 'main' }, encoding: 'utf8',
   });
