@@ -15,7 +15,10 @@
 # .claude/skills symlink into it).
 #
 # Requires (env): CONFIG_FILE, AGENT_DIR, BASE_SHA. Run from the reviewed repo's
-# checkout root. Optional (env): DEFAULT_BRANCH, enables the fallback above.
+# checkout root. Optional (env): DEFAULT_BRANCH, enables the fallback above;
+# LOAD_POLICY_SKIP_FETCH=1 skips the shallow fetch of BASE_SHA and of the default
+# branch; LOAD_POLICY_DEFAULT_SHA then gives the default branch tip (local review:
+# the caller fetched both, maybe from another remote than origin).
 # Writes .policy/rubric.md, .policy/skills/NN-<name>.md and
 # .policy/skills.txt (the list rendered into the prompt).
 set -euo pipefail
@@ -25,7 +28,11 @@ set -euo pipefail
 rm -rf .policy
 mkdir -p .policy/skills
 
-git fetch --quiet --depth=1 origin "$BASE_SHA" 2>/dev/null || true
+# A local review (local-review.sh) has fetched the base already and runs in the
+# developer's full clone, which a --depth fetch would turn shallow.
+if [ "${LOAD_POLICY_SKIP_FETCH:-}" != 1 ]; then
+  git fetch --quiet --depth=1 origin "$BASE_SHA" 2>/dev/null || true
+fi
 
 # Resolve the default branch tip once, lazily, only if a repo file is missing at
 # the base commit. Stays empty (no fallback) when unset, invalid or unfetchable.
@@ -36,6 +43,10 @@ resolve_default() {
   DEFAULT_RESOLVED=1
   local b="${DEFAULT_BRANCH:-}"
   { [ -n "$b" ] && [[ "$b" != -* ]] && git check-ref-format "refs/heads/$b" 2>/dev/null; } || return 0
+  if [ "${LOAD_POLICY_SKIP_FETCH:-}" = 1 ]; then
+    DEFAULT_SHA=$(git rev-parse --verify --quiet "${LOAD_POLICY_DEFAULT_SHA:-}^{commit}") || DEFAULT_SHA=""
+    return 0
+  fi
   git fetch --quiet origin "refs/heads/$b" 2>/dev/null || return 0
   DEFAULT_SHA=$(git rev-parse --verify --quiet "FETCH_HEAD^{commit}") || DEFAULT_SHA=""
 }

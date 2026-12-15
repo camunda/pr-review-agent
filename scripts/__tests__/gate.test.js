@@ -133,3 +133,38 @@ test('a gate error lists itself as the only rule', () => {
     { reason: 'gate error', files: [], more: 0 },
   ]);
 });
+
+// --- CHANGED_FILES_FILE (local review: the file list comes from git, not the API)
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { tmpdir } = require('./helpers');
+
+function gateFromFile(files, { file } = {}) {
+  const dir = tmpdir('gatefile');
+  const list = file || path.join(dir, 'changed-files.txt');
+  if (!file) {
+    fs.writeFileSync(list, files.map((f) => (Array.isArray(f) ? f : [f, '']).join('\t')).join('\n') + '\n');
+  }
+  const bin = ghStubDir('echo "gh must not be called: $*" >&2; exit 2');
+  const res = runScript('gate.sh', {
+    env: { PR: '', CONFIG_FILE, CHANGED_FILES_FILE: list, PATH: `${bin}:${process.env.PATH}` },
+  });
+  assert.strictEqual(res.status, 0, res.stderr);
+  return res.outputs;
+}
+
+test('CHANGED_FILES_FILE gives the same outputs as the API for the same files', () => {
+  const files = ['restapi/db/V1.sql', ['src/x.js', '.agents/skills/review/SKILL.md'], 'my dir/a b.txt', 'a/auth/b.js'];
+  assert.deepStrictEqual(gateFromFile(files), gate(files));
+});
+
+test('CHANGED_FILES_FILE with no matching file does not escalate', () => {
+  assert.deepStrictEqual(gateFromFile(['src/app.js']), { escalate: 'false', reason: '', match: '', matches: '[]' });
+});
+
+test('an unreadable CHANGED_FILES_FILE fails closed', () => {
+  const out = gateFromFile([], { file: '/nonexistent/changed-files.txt' });
+  assert.strictEqual(out.escalate, 'true');
+  assert.strictEqual(out.reason, 'gate error');
+});

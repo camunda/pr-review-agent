@@ -25,7 +25,11 @@
 # rubric, from the central config); CONFIG_NAME (the team config's name, written
 # to the marker as `config=NAME` so each config can count its own reviews). OPT_IN_LABEL
 # (the opt-in label from the config, default `ai-review`) is named in the
-# checklist when only the author can fix the blockers.
+# checklist when only the author can fix the blockers. LOCAL_REVIEW=true (set by
+# scripts/local-review.sh) switches to the wording of a local run, which posts
+# nothing; with it, CONFIG_SHADOW_MODE (the config's shadow_mode) and
+# LOCAL_HAS_DESCRIPTION (false when there is neither an open PR nor a draft
+# description, so the description was not checked) adjust the status line.
 # Writes verdict/escalation_type to $GITHUB_OUTPUT.
 #
 # The checklist of blockers above the collapsed details is display only. It is
@@ -369,6 +373,9 @@ inline_dropped=$(( inline_total > INLINE_CAP ? inline_total - INLINE_CAP : 0 ))
 
 prefix=""
 if [ "${SHADOW_MODE}" = "true" ]; then prefix="[SHADOW] "; fi
+# A local review (scripts/local-review.sh) posts nothing; its texts say so.
+local_review="${LOCAL_REVIEW:-false}"
+if [ "$local_review" = "true" ]; then prefix="[LOCAL] "; fi
 
 case "$esc" in
   POLICY)   esc_label="POLICY — a rubric rule requires a human; no quality objection";;
@@ -430,6 +437,9 @@ if jq -c \
   --argjson conf "$confidence" \
   --argjson conf_override "$conf_override" \
   --arg shadow "${SHADOW_MODE:-false}" \
+  --arg local "$local_review" \
+  --arg cfg_shadow "${CONFIG_SHADOW_MODE:-false}" \
+--arg has_description "${LOCAL_HAS_DESCRIPTION:-true}" \
   --arg opt_in "${OPT_IN_LABEL:-ai-review}" \
   --argjson gate "$gate_matches" \
   --argjson headings "$rubric_headings" \
@@ -591,7 +601,8 @@ if jq -c \
      else (if $finding_items[0].e == "❌"
            then ["Fix the \($nf) ❌ " + (if $nf == 1 then "finding" else "findings" end)]
            else ["Answer the \($nf) ❓ " + (if $nf == 1 then "question" else "questions" end)] end)
-          | map(. + (if $no == 0 then " (see the comments below)."
+          | map(. + (if $local == "true" then " (see “💬 Findings”)."
+                     elif $no == 0 then " (see the comments below)."
                      elif $ni == 0 then " (see “💬 findings not shown inline”)."
                      else " (\($ni) in the comments below, \($no) in “💬 findings not shown inline”)." end))
      end) as $finding_line
@@ -601,7 +612,9 @@ if jq -c \
   | { human: ($human | length),
       fixable: ($fixable | length),
       md: ((
-        if $nh | not then ["🤖 **No blockers found.**"]
+        (if $local == "true" then " before you open the PR (see “💬 Findings”)."
+         else " before the human review (see the comments below)." end) as $also_end
+        | if $nh | not then ["🤖 **No blockers found.**"]
         elif ($human | length) > 0 then
           (if $rules_only then
              ["🤖 **Needs a human approval.** The team\u2019s review rules always send changes in "
@@ -621,22 +634,29 @@ if jq -c \
              | if $nx > 0 then
                  ["", "The review also found "
                       + (if $nx == 1 then "1 ❌ finding. Fix it" else "\($nx) ❌ findings. Fix them" end)
-                      + " before the human review (see the comments below)."]
+                      + $also_end]
                elif $nq > 0 then
                  ["", "The review also found "
                       + (if $nq == 1 then "1 ❓ question. Answer it" else "\($nq) ❓ questions. Answer them" end)
-                      + " before the human review (see the comments below)."]
+                      + $also_end]
                else [] end)
         else
           # No promise of an approval: the next review checks the whole PR again.
           ["🤖 **Auto-approval is blocked by:**", ""]
           + $checklist
-          + ["", "No rule needs a human approval. To get a new review, push a commit or add the "
-                 + ($opt_in | code) + " label again. The new review checks the whole PR and can find new items."]
+          + ["", if $local == "true"
+                 then "No rule needs a human approval. Run the local review again after your changes. It checks all changes again and can find new items."
+                 else "No rule needs a human approval. To get a new review, push a commit or add the "
+                      + ($opt_in | code) + " label again. The new review checks the whole PR and can find new items." end]
         end)
         + (if $fallback then ["", "_The reviewer did not list the blockers in detail._"] else [] end)
         # One small status line instead of two paragraphs.
-        + ([ (if $shadow == "true" then "Shadow mode: nothing is approved." else empty end),
+        + ([ (if $local == "true" then
+                (if $has_description == "false"
+                 then "Local run: nothing is posted or approved. In CI this review would end with \($final) if the PR description meets the rubric. There is no PR description yet, so this run did not check it."
+                 else "Local run: nothing is posted or approved. In CI this review would end with \($final)." end),
+                (if $cfg_shadow == "true" then "The config runs CI in shadow mode, so CI approves nothing either." else empty end)
+              elif $shadow == "true" then "Shadow mode: nothing is approved." else empty end),
              (if $nh then "This review does not check CI." else empty end) ]
            | if length > 0 then ["", "<sub>" + join(" ") + "</sub>"] else [] end)
         | join("\n")) }
@@ -690,7 +710,11 @@ fi
     echo "> ⚠️ ${inline_dropped} additional line-specific finding(s) exceeded the ${INLINE_CAP}-comment cap and were omitted."
   fi
   echo ""
-  echo "<sub>Automated review. The agent runs read-only; this verdict is applied by a separate non-AI job, and hard escalation paths are enforced deterministically. ${RUBRIC_REF:-Powered by \`pr-review-agent\`.}</sub>"
+  if [ "$local_review" = "true" ]; then
+    echo "<sub>Local review. The agent ran read-only in a separate Claude session; the gate and this verdict come from the same scripts as in CI. ${RUBRIC_REF:-Powered by \`pr-review-agent\`.}</sub>"
+  else
+    echo "<sub>Automated review. The agent runs read-only; this verdict is applied by a separate non-AI job, and hard escalation paths are enforced deterministically. ${RUBRIC_REF:-Powered by \`pr-review-agent\`.}</sub>"
+  fi
   echo ""
   echo "</details>"
 } > body-details.md

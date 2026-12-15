@@ -18,14 +18,7 @@ decide whether it should be AUTO_APPROVE or NEEDS_HUMAN.
 Do not limit yourself to the diff — read full files, trace callers, and
 search the codebase to make a confident judgment.
 
-## Step 1 — Gather PR context
-
-```
-gh pr view __PR_NUMBER__ --json title,body,author,labels,additions,deletions,changedFiles,baseRefOid,headRefOid
-gh pr diff __PR_NUMBER__
-```
-
-Read each changed file in full to understand what was there before and what the change means in context.
+__CONTEXT_STEP__
 
 ## Step 2 — Apply the rubric
 

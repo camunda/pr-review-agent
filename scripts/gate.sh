@@ -21,10 +21,14 @@
 #
 # Requires (env): PR, CONFIG_FILE (resolved config JSON), GH_TOKEN; GH_REPO when
 # the working directory is not a checkout of the reviewed repo.
+# Optional (env): CHANGED_FILES_FILE, a file with one line per changed file,
+# "<path>\t<previous path or empty>" (the shape the API query below gives). When
+# it is set, the list is read from it, PR and GH_TOKEN are not needed and gh is
+# not called (local review: the files come from git, see local-context.sh).
 # Writes escalate/reason/match/matches to $GITHUB_OUTPUT.
 set -euo pipefail
 
-: "${PR:?PR is required}"
+[ -n "${CHANGED_FILES_FILE:-}" ] || : "${PR:?PR is required}"
 : "${CONFIG_FILE:?CONFIG_FILE is required}"
 
 GATE_FILES_PER_RULE=5
@@ -46,10 +50,14 @@ rules_tsv=$(jq -r '.escalation.effective_rules[] | .reason as $r | .paths[] | [$
 rule_order=$(jq -c '[.escalation.effective_rules[].reason]' "$CONFIG_FILE") \
   || fail_closed "could not read escalation rules"
 # One line per changed file: "<path>\t<previous path or empty>".
-pairs=$(gh api --paginate "repos/{owner}/{repo}/pulls/${PR}/files" \
-  --jq '.[] | [.filename, (.previous_filename // "")] | @tsv') \
-  || fail_closed "could not list changed files"
-[ "$(grep -c . <<<"$pairs")" -lt 3000 ] || fail_closed "PR has 3000+ changed files (API limit)"
+if [ -n "${CHANGED_FILES_FILE:-}" ]; then
+  pairs=$(cat "$CHANGED_FILES_FILE") || fail_closed "could not read CHANGED_FILES_FILE"
+else
+  pairs=$(gh api --paginate "repos/{owner}/{repo}/pulls/${PR}/files" \
+    --jq '.[] | [.filename, (.previous_filename // "")] | @tsv') \
+    || fail_closed "could not list changed files"
+  [ "$(grep -c . <<<"$pairs")" -lt 3000 ] || fail_closed "PR has 3000+ changed files (API limit)"
+fi
 files=$(cut -f1 <<<"$pairs"; cut -f2 <<<"$pairs")
 
 reasons=()

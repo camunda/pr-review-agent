@@ -20,5 +20,8 @@ that the title "!" and the footer agree.
 
 - [ ] The title follows the commit conventions in `AGENTS.md` (`fix:`, `feat:`, `feat!:` …).
 - [ ] `npm test` and `npm run lint` pass.
+- [ ] If this changes the CI review (workflow steps, env vars, agent flags, prompt step 1
+      or summary texts), the local review is updated too, or it is not affected
+      (`AGENTS.md`, "Local review").
 - [ ] If a caller must change its workflow YAML or its team config, the title has `!`
       and the last paragraph is the breaking-change footer.

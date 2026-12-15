@@ -47,6 +47,72 @@ summary. When the team enables live mode, that job can also approve the PR.
    [`examples/monorepo-caller.yml`](examples/monorepo-caller.yml).
 3. Merge. Reviews start once the config is on the default branch.
 
+## Local review
+
+A developer can run the same review on local changes before they open a PR. A
+launcher in the calling repository (for example a Claude Code skill) runs
+`scripts/local-bootstrap.sh` from the root of a checkout:
+
+```bash
+bash scripts/local-bootstrap.sh [--agent-dir PATH] [--ref REF] [--config NAME] \
+  [--base BRANCH] [--description FILE] [--model MODEL]
+```
+
+The bootstrap reads the caller workflow on the default branch and runs
+`scripts/local-review.sh` from the commit it pins, so the local review changes with
+every pin bump. A launcher that already chose, checked and downloaded the commit (as
+Hub's skill does) starts that commit's bootstrap with `LOCAL_REVIEW_LOGIC_LABEL` set
+to the header text; the bootstrap then runs the logic it came with and skips its own
+pin lookup and download. The review runs in a separate, isolated `claude -p` session
+with the same prompt, rubric, skills and gate as CI. It posts nothing. It needs
+`bash`, `git`, `gh` (logged in), `jq`, `yq` v4, `perl` and a Claude Code that has
+`--restricted`.
+
+Exit codes (interface API 1): 0 review printed, 1 failed, 2 bad usage, 10 several
+configs (stdout lists `config=<name> workflow=<file>`; pick one with `--config`),
+11 no caller workflow, 12 the pinned release has no local review, 13 the pinned
+commit is not on `main`, 14 no git repository with a GitHub remote `origin`.
+
+| | CI | Local |
+| --- | --- | --- |
+| Diff | PR merge ref | merge-base with the base branch to the working tree, uncommitted and untracked (not ignored) files included; the header names their number |
+| Pin and policy | merge ref / base tip | tip of `<base>` in the repository that `gh` selects (also when `origin` is a fork); kept in `refs/local-review/` |
+| PR description | yes | from the open PR of the branch in this repository (forks ignored), else the draft from `--description`, else none; the status line then says the description was not checked |
+| Settings | the action's, plus the repository's project settings | none: `--restricted` loads no user, project or local settings file; only the model is taken from the user settings |
+| Tools | `gh pr view/diff`, Read, Grep, Glob, Edit | Read, Grep, Glob, Edit |
+| Model | `agent.model`, else the action default | `--model`, `agent.model`, the developer's Claude settings, the CLI default (a warning when it can differ) |
+| Dedup, masking, posting | yes | no |
+| Shadow mode | from the config | always on |
+| Time limit | `agent.timeout_minutes` for the job | `agent.timeout_minutes` for the agent |
+| Parallel runs | one job per PR | one run per checkout (a lock in the git directory) |
+| Credentials | Vault-wrapped key | the developer's own Claude login and cost |
+
+### Questions about the local review
+
+**What leaves the machine?** The same as in any Claude Code session: the prompt,
+rubric and skills, the diff (with uncommitted and untracked files that git does not
+ignore), the PR description, and every file the agent reads, go to the model through
+the developer's own Claude login. GitHub gets only read calls through `gh`. Nothing is
+posted.
+
+**What does a run cost, and how long does it take?** In our Hub tests with Opus, one
+run took one to two minutes and cost $0.30 to $0.70 (list price). The developer's
+Claude subscription or API key pays for it.
+
+**Where is the downloaded code, and who cleans it up?** In
+`${XDG_CACHE_HOME:-~/.cache}/pr-review-agent/<sha>`, one folder per commit. Nothing
+removes old folders; `rm -rf ~/.cache/pr-review-agent` is always safe.
+
+**Why is the pin read from the default branch?** That is the pin every PR gets
+once it is up to date with the base branch. On a branch that bumps the pin, CI uses
+the new pin but the local review does not; run it with `--ref <new sha>` there.
+
+**Why `--restricted`?** The reviewed branch controls its own `.claude/settings.json`.
+Restricted mode ignores it, so it cannot allow more writes, add hooks or set an
+`apiKeyHelper`. It also keeps the file tools inside the repository and refuses writes
+to settings and git files. Authentication that only lives in the user settings (for
+example `env` or `apiKeyHelper`) does not apply either.
+
 ## Repository layout
 
 | Path | Contents |
@@ -73,6 +139,9 @@ summary. When the team enables live mode, that job can also approve the PR.
 | `ai-review-build-body.sh` | decide | Puts the review body together: checklist, findings that are not shown inline, already-raised findings, details, footer, marker |
 | `ai-review-post-summary.sh` | decide | Posts a single COMMENT review (summary + inline comments, with a 422 fallback) |
 | `ai-review-approve.sh` / `ai-review-post-inline.sh` | decide | Live-mode approval after required checks pass |
+| `local-bootstrap.sh` / `local-review.sh` | local | Local review: finds the pin, gets that commit and runs the review on local changes (see [Local review](#local-review)) |
+| `local-context.sh` | local | Writes the local diff, the changed-file list and the PR facts for a local review |
+| `local-fetch.sh` | local | Sourced by the two scripts above: fetches a branch, with an HTTPS fallback through the `gh` login |
 
 ## Development
 

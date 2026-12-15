@@ -589,3 +589,50 @@ test('findings in a numbered list are separate findings', () => {
   assert.ok(body.includes('<summary>💬 3 findings not shown inline</summary>'));
   assert.ok(!head.includes(FALLBACK_NOTE));
 });
+
+// --- Local review (LOCAL_REVIEW=true): nothing is posted, so CI wording is wrong.
+const LOCAL = { SHADOW_MODE: 'true', LOCAL_REVIEW: 'true', CONFIG_SHADOW_MODE: 'false' };
+const LOCAL_RERUN_LINE = 'No rule needs a human approval. Run the local review again after your changes. It checks all changes again and can find new items.';
+
+test('local status line names the predicted verdict', () => {
+  const { head } = compute(verdictJson({ verdict: 'AUTO_APPROVE', escalation_type: 'NONE' }), LOCAL);
+  assert.ok(head.includes('<sub>Local run: nothing is posted or approved. In CI this review would end with AUTO_APPROVE.</sub>'), head);
+  assert.ok(!head.includes('Shadow mode: nothing is approved.'));
+});
+
+test('local status line without a description says that it was not checked', () => {
+  const { head } = compute(verdictJson({ verdict: 'AUTO_APPROVE', escalation_type: 'NONE' }), { ...LOCAL, LOCAL_HAS_DESCRIPTION: 'false' });
+  assert.ok(head.includes('<sub>Local run: nothing is posted or approved. In CI this review would end with AUTO_APPROVE if the PR description meets the rubric. There is no PR description yet, so this run did not check it.</sub>'), head);
+});
+
+test('local status line names shadow mode of the config', () => {
+  const { head } = compute(verdictJson({ escalation_paths: ['x'] }), { ...LOCAL, CONFIG_SHADOW_MODE: 'true' });
+  assert.ok(head.includes('<sub>Local run: nothing is posted or approved. In CI this review would end with NEEDS_HUMAN. The config runs CI in shadow mode, so CI approves nothing either. This review does not check CI.</sub>'), head);
+});
+
+test('local checklist points to the findings block and to a local rerun', () => {
+  const { head } = compute(verdictJson({
+    escalation_type: 'FINDINGS',
+    inline_findings: [finding('a.js', 1, '❌ Broken.')],
+  }), LOCAL);
+  assert.deepStrictEqual(fixableItems(head), ['Fix the 1 ❌ finding (see “💬 Findings”).']);
+  assert.ok(head.includes(LOCAL_RERUN_LINE), head);
+  assert.ok(!head.includes('push a commit'));
+});
+
+test('local: the line about findings next to a human item points to the findings block', () => {
+  const { head } = compute(verdictJson({
+    escalation_type: 'BOTH',
+    escalation_paths: ['Persistent data'],
+    inline_findings: [finding('a.js', 1, '❌ Broken.')],
+  }), LOCAL);
+  assert.ok(head.includes('The review also found 1 ❌ finding. Fix it before you open the PR (see “💬 Findings”).'), head);
+  assert.ok(!head.includes('the comments below'));
+});
+
+test('local details use the LOCAL prefix and the local footer', () => {
+  const { body } = compute(verdictJson({ escalation_paths: ['x'] }), LOCAL);
+  assert.ok(body.includes('<summary>Details — [LOCAL] NEEDS_HUMAN · confidence 0.9</summary>'), body);
+  assert.ok(body.includes('<sub>Local review. The agent ran read-only in a separate Claude session; the gate and this verdict come from the same scripts as in CI.'), body);
+  assert.ok(!body.includes('separate non-AI job'));
+});
