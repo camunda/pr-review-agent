@@ -74,6 +74,7 @@ test('local mode tells the agent to check a draft description in body', () => {
   assert.strictEqual(r.status, 0, r.stderr);
   const text = fs.readFileSync(promptFile, 'utf8');
   assert.ok(text.includes('If `body` is not empty, it is the developer\'s draft PR description'), text);
+  assert.ok(text.includes('When `hasPullRequest` is true, `body` is the PR description, also when it is'), text);
   assert.ok(!text.includes('there is no title and no description yet'));
 });
 

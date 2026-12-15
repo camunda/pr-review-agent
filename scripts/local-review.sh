@@ -150,7 +150,8 @@ RESOLVED_CONFIG="$CONFIG_FILE" GITHUB_OUTPUT="$WORK/config.out" CONFIG_NAME="$CO
 [ -f "$CONFIG_FILE" ] || die "no config '.github/pr-review-agent/${CONFIG_NAME}.yml' on ${GITHUB_REPOSITORY}@${DEFAULT_BRANCH}"
 config_model=$(jq -r '.agent.model // ""' "$CONFIG_FILE")
 # The agent gets the same time limit as the CI job (agent.timeout_minutes).
-timeout_s=${LOCAL_REVIEW_TIMEOUT_SECONDS:-$(( $(jq -r '.agent.timeout_minutes // 15' "$CONFIG_FILE") * 60 ))}
+# jq, not $(( )): the config allows a fractional number of minutes.
+timeout_s=${LOCAL_REVIEW_TIMEOUT_SECONDS:-$(jq -r '(.agent.timeout_minutes // 15) * 60 | floor' "$CONFIG_FILE")}
 [[ "$timeout_s" =~ ^[1-9][0-9]*$ ]] || die "invalid agent time limit '${timeout_s}'"
 
 # Model: --model (LOCAL_REVIEW_MODEL) > agent.model > the developer's Claude
@@ -196,7 +197,8 @@ cp ai-review/changed-files.txt "$WORK/changed-files.txt"
 uncommitted=$(sed -n 's/^uncommitted=//p' <<<"$ctx_out")
 uncommitted=${uncommitted:-0}
 # Read before the agent runs: it can edit files below ai-review/.
-has_description=$(jq -r 'if (.body // "") == "" then "false" else "true" end' ai-review/local-pr.json)
+# An open PR's description counts also when it is empty: CI checks it as it is.
+has_description=$(jq -r 'if .hasPullRequest or (.body // "") != "" then "true" else "false" end' ai-review/local-pr.json)
 if [ -n "$pr_view_file" ] && [ -n "${DESCRIPTION_FILE:-}" ]; then
   echo "local-review: the open PR's description is reviewed; --description is ignored" >&2
 fi

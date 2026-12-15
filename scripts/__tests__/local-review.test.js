@@ -72,7 +72,7 @@ function setup(opts = {}) {
   // differently (for example origin = old name, branch remote = new name).
   const prs = (opts.prs || (opts.prBase ? [{ base: opts.prBase, state: opts.prState }] : []))
     .map((p) => ({
-      number: 7, baseRefName: p.base, title: p.title || 'feat: x', body: 'Tested.', author: { login: 'octo' },
+      number: 7, baseRefName: p.base, title: p.title || 'feat: x', body: p.body ?? 'Tested.', author: { login: 'octo' },
       labels: [], state: p.state || 'OPEN', isCrossRepository: !!p.cross,
     }));
   const prList = path.join(root, 'pr-list.json');
@@ -349,6 +349,13 @@ test('does not say that the description was not checked when a PR exists', () =>
   assert.ok(!r.stdout.includes('There is no PR description yet'), r.stdout);
 });
 
+test('an open PR with an empty description counts as checked, like CI', () => {
+  const s = setup({ prs: [{ base: 'main', body: '' }] });
+  const r = review(s);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.ok(!r.stdout.includes('There is no PR description yet'), r.stdout);
+});
+
 test('does not say that the description was not checked with DESCRIPTION_FILE', () => {
   const s = setup();
   const desc = path.join(tmpdir('desc'), 'd.md');
@@ -403,6 +410,13 @@ test('the agent time limit comes from agent.timeout_minutes', () => {
   const r = review(s, { LOCAL_REVIEW_DEBUG_TIMEOUT: '1' });
   assert.strictEqual(r.status, 0, r.stderr);
   assert.match(r.stderr, /agent time limit 420s/);
+});
+
+test('a fractional agent.timeout_minutes gives whole seconds', () => {
+  const s = setup({ extraConfig: 'agent:\n  timeout_minutes: 7.5\n' });
+  const r = review(s, { LOCAL_REVIEW_DEBUG_TIMEOUT: '1' });
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.match(r.stderr, /agent time limit 450s/);
 });
 
 test('a second run in the same checkout stops while the first one runs', () => {
