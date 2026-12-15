@@ -11,6 +11,13 @@ npm test     # node --test; needs bash, jq, yq (v4), perl, git
 npm run lint # shellcheck + actionlint
 ```
 
+## Planning documents
+
+Do not commit design docs, specs or implementation plans (for example the files that
+the superpowers skills write to `docs/superpowers/`). Keep them on your machine;
+`.gitignore` excludes `docs/superpowers/`. Facts that must last go into the README,
+`docs/` or code comments.
+
 ## Commits and PR titles
 
 PRs are squash-merged. The PR title becomes the commit subject, and the PR description
