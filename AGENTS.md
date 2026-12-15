@@ -11,6 +11,30 @@ npm test     # node --test; needs bash, jq, yq (v4), perl, git
 npm run lint # shellcheck + actionlint
 ```
 
+## Local review
+
+`scripts/local-review.sh` runs the review part of `.github/workflows/pr-review.yml` on a
+developer's machine (see "Local review" in `README.md`). It calls the same scripts, but
+it has its own copy of the order of the steps, the env vars and the agent flags. When
+you change the CI review, update the local path in the same PR:
+
+| You change in CI | Also update |
+| --- | --- |
+| Steps or env vars around `load-config.sh`, `load-policy.sh`, `render-prompt.sh`, `gate.sh`, `ai-review-compute-verdict.sh` or `ai-review-build-body.sh` | `scripts/local-review.sh` |
+| Step 1 of the prompt (`prompts/context-pr.md`), or a PR field the prompt reads | `prompts/context-local.md` and `scripts/local-context.sh` (`local-pr.json`) |
+| The agent's tools or permissions (`claude_args`) | `claude_args` in `scripts/local-review.sh` (no Bash there: its input stays in files) |
+| A config key that changes the review | Check that `scripts/local-review.sh` passes it on |
+| A text in the summary | The local wording behind `LOCAL_REVIEW=true` |
+
+The tests are `scripts/__tests__/local-*.test.js` and `render-prompt-modes.test.js`. A
+golden file there keeps the CI prompt byte-identical.
+
+Launchers in other repositories (for example Hub's `hub-local-review` skill) start
+`scripts/local-bootstrap.sh`. They depend on its options, its exit codes (0, 1, 2,
+10–14) and `LOCAL_REVIEW_LOGIC_LABEL`. Change these only when you must, and then say so
+in the PR description, so that the launchers can be updated. Such a change is not a
+breaking change in the semver sense, because CI callers do not use it.
+
 ## Planning documents
 
 Do not commit design docs, specs or implementation plans (for example the files that
