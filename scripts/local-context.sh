@@ -43,13 +43,16 @@ idiff > ai-review/local.diff
 
 # --name-status -z: "<status>\0<path>\0" or, for renames and copies,
 # "<status>\0<old path>\0<new path>\0".
+# Escaped like jq's @tsv (the gate's API input), so a path with a tab or a
+# newline stays one record.
+esc() { local s=${1//\\/\\\\}; s=${s//$'\t'/\\t}; s=${s//$'\n'/\\n}; s=${s//$'\r'/\\r}; printf '%s' "$s"; }
 : > ai-review/changed-files.txt
 while IFS= read -r -d '' status; do
   IFS= read -r -d '' first
   case "$status" in
     R*|C*) IFS= read -r -d '' second
-           printf '%s\t%s\n' "$second" "$first" >> ai-review/changed-files.txt ;;
-    *)     printf '%s\t\n' "$first" >> ai-review/changed-files.txt ;;
+           printf '%s\t%s\n' "$(esc "$second")" "$(esc "$first")" >> ai-review/changed-files.txt ;;
+    *)     printf '%s\t\n' "$(esc "$first")" >> ai-review/changed-files.txt ;;
   esac
 done < <(idiff --name-status -z)
 

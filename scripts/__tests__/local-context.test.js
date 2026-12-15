@@ -125,6 +125,18 @@ test('PR_VIEW_JSON fills title, body, author, labels and sets hasPullRequest', (
   assert.deepStrictEqual(pr.labels, [{ name: 'ai-review' }]);
 });
 
+test('a path with a newline or tab stays one escaped record, like the gate API input', () => {
+  const { dir, base } = repo({ workingChanges: false });
+  write(dir, 'notes\nrestapi/db/V1.sql', 'x\n');
+  write(dir, 'a\tb.txt', 'y\n');
+  const { files, pr } = run(dir, base);
+  const lines = files.replace(/\n$/, '').split('\n');
+  assert.ok(lines.includes('notes\\nrestapi/db/V1.sql\t'), lines.join('|'));
+  assert.ok(lines.includes('a\\tb.txt\t'), lines.join('|'));
+  assert.ok(!lines.includes('restapi/db/V1.sql\t'), 'no record from a split path');
+  assert.strictEqual(pr.changedFiles, lines.length);
+});
+
 test('prints the number of uncommitted and untracked files', () => {
   const { dir, base } = repo();
   write(dir, 'newdir/one.txt', '1\n');

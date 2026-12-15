@@ -80,7 +80,7 @@ function setup(opts = {}) {
 case "$*" in
   "repo view --json nameWithOwner,defaultBranchRef,url") echo '{"nameWithOwner":"acme/widgets","defaultBranchRef":{"name":"main"},"url":"${origin}"}' ;;
   "pr view"*) echo 'no pull requests found for branch "acme:feature/x"' >&2; exit 1 ;;
-  "pr list --repo acme/widgets --head feature/x --state open --json "*) cat '${prList}' ;;
+  "pr list --repo acme/widgets --head feature/x --state open --json "*) ${opts.prListFail ? 'echo "HTTP 502" >&2; exit 1' : `cat '${prList}'`} ;;
   "auth token") echo x ;;
   *"repos/acme/widgets/contents/.github/pr-review-agent/team.yml?ref=main"*) cat '${yaml}' ;;
   *) echo "unexpected gh $*" >&2; exit 1 ;;
@@ -99,6 +99,8 @@ echo "GH_TOKEN=\${GH_TOKEN:-}" >> '${claudeLog}.env'
 ${stub === 'fail' ? 'exit 3' : ''}
 ${stub === 'ok' || stub === 'wipe' || stub === 'body' ? `cp '${verdictFile}' ai-review/verdict.json` : ''}
 ${stub === 'wipe' ? ': > ai-review/changed-files.txt' : ''}
+${stub === 'badjson' ? "printf '{' > ai-review/verdict.json" : ''}
+${stub === 'sleep' ? 'exec sleep 30' : ''}
 ${stub === 'body' ? "jq '.body = \"I tested it.\"' ai-review/local-pr.json > ai-review/x && mv ai-review/x ai-review/local-pr.json" : ''}
 echo '{"type":"system","subtype":"init","model":"claude-x","claude_code_version":"2.1.346"}'
 echo '{"type":"result","total_cost_usd":0.5}'
@@ -344,6 +346,58 @@ test('says that --description is ignored when an open PR exists', () => {
   const r = review(s, { DESCRIPTION_FILE: desc });
   assert.strictEqual(r.status, 0, r.stderr);
   assert.match(r.stderr, /the open PR's description is reviewed; --description is ignored/);
+});
+
+test('a failed PR lookup stops the review instead of guessing the base', () => {
+  const s = setup({ prListFail: true });
+  const r = review(s);
+  assert.strictEqual(r.status, 1);
+  assert.match(r.stderr, /could not look up the open PR of 'feature\/x'/);
+  assert.match(r.stderr, /HTTP 502/);
+});
+
+test('malformed agent JSON fails the run instead of printing an empty summary', () => {
+  const s = setup({ stub: 'badjson' });
+  const r = review(s);
+  assert.strictEqual(r.status, 1, r.stdout);
+  assert.match(r.stderr, /could not build the review summary/);
+});
+
+test('the agent stops at the timeout and the run fails', () => {
+  const s = setup({ stub: 'sleep' });
+  const t0 = Date.now();
+  const r = review(s, { LOCAL_REVIEW_TIMEOUT_SECONDS: '1' });
+  assert.strictEqual(r.status, 1);
+  assert.match(r.stderr, /the review agent hit the time limit/);
+  assert.ok(Date.now() - t0 < 20000, 'did not wait for the agent');
+});
+
+test('the agent time limit comes from agent.timeout_minutes', () => {
+  const s = setup({ extraConfig: 'agent:\n  timeout_minutes: 7\n' });
+  const r = review(s, { LOCAL_REVIEW_DEBUG_TIMEOUT: '1' });
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.match(r.stderr, /agent time limit 420s/);
+});
+
+test('a second run in the same checkout stops while the first one runs', () => {
+  const s = setup();
+  const lock = path.join(s.dir, '.git', 'local-review.lock');
+  fs.mkdirSync(lock);
+  fs.writeFileSync(path.join(lock, 'pid'), String(process.pid));
+  const r = review(s);
+  assert.strictEqual(r.status, 1);
+  assert.match(r.stderr, /another local review is running in this checkout/);
+  assert.ok(fs.existsSync(lock), 'the running review keeps its lock');
+});
+
+test('a lock of a run that no longer exists is taken over and released', () => {
+  const s = setup();
+  const lock = path.join(s.dir, '.git', 'local-review.lock');
+  fs.mkdirSync(lock);
+  fs.writeFileSync(path.join(lock, 'pid'), '999999');
+  const r = review(s);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.ok(!fs.existsSync(lock), 'the lock is released after the run');
 });
 
 test('a DESCRIPTION_FILE that cannot be read stops the review', () => {

@@ -83,6 +83,8 @@ commit is not on `main`, 14 no git repository with a GitHub remote `origin`.
 | Model | `agent.model`, else the action default | `--model`, `agent.model`, the developer's Claude settings, the CLI default (a warning when it can differ) |
 | Dedup, masking, posting | yes | no |
 | Shadow mode | from the config | always on |
+| Time limit | `agent.timeout_minutes` for the job | `agent.timeout_minutes` for the agent |
+| Parallel runs | one job per PR | one run per checkout (a lock in the git directory) |
 | Credentials | Vault-wrapped key | the developer's own Claude login and cost |
 
 ### Questions about the local review

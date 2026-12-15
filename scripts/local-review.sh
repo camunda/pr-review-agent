@@ -56,21 +56,38 @@ top=$(git rev-parse --show-toplevel 2>/dev/null) || die "not inside a git reposi
 cd "$top"
 REPO_ROOT=$PWD
 
+# One review per checkout: two runs would share ai-review/ and .policy/. The
+# lock lives in this worktree's git directory and holds the owner's pid.
+LOCK=$(git rev-parse --git-path local-review.lock)
+case "$LOCK" in /*) ;; *) LOCK="$REPO_ROOT/$LOCK" ;; esac
+take_lock() { mkdir "$LOCK" 2>/dev/null && echo "$$" > "$LOCK/pid"; }
+if ! take_lock; then
+  lock_pid=$(cat "$LOCK/pid" 2>/dev/null || true)
+  if [ -z "$lock_pid" ] || kill -0 "$lock_pid" 2>/dev/null; then
+    die "another local review is running in this checkout${lock_pid:+ (pid $lock_pid)}; wait for it, or remove $LOCK if none runs"
+  fi
+  rm -rf "$LOCK"
+  take_lock || die "could not lock this checkout ($LOCK)"
+fi
+WORK="" own_policy=false
+cleanup() {
+  [ -z "$WORK" ] || rm -rf "$WORK"
+  # .policy/ is ours once the check below passed, even when load-policy.sh
+  # failed before the marker was written.
+  [ "$own_policy" = false ] || rm -rf "${REPO_ROOT}/.policy"
+  rm -rf "$LOCK"
+}
+trap cleanup EXIT
+
 # ai-review/ and .policy/ are ours only when they carry our marker (or do not
 # exist): a repository may have its own directories with these names.
 MARKER=.local-review
 ours() { [ ! -e "$1" ] || [ -f "$1/$MARKER" ]; }
 ours ai-review || die "ai-review/ exists and was not created by local review; move it away and run again"
 ours .policy || die ".policy/ exists and was not created by local review; move it away and run again"
+own_policy=true
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/local-review.XXXXXX")
-cleanup() {
-  rm -rf "$WORK"
-  # .policy/ was checked above: from here on it is ours, even when
-  # load-policy.sh failed before the marker was written.
-  rm -rf "${REPO_ROOT}/.policy"
-}
-trap cleanup EXIT
 export RUNNER_TEMP="$WORK"
 
 # Output of an earlier run must never be mistaken for this one.
@@ -101,10 +118,15 @@ pr_view_file=""
 # counts: a merged PR of a reused branch name must not lend its base or its
 # description (for example a manual-testing confirmation), and neither may a
 # fork PR that happens to use the same branch name.
+# A failed lookup stops the run: guessing "no PR" would review against the wrong
+# base and without the PR description.
 branch=$(git symbolic-ref --quiet --short HEAD || true)
+if [ -n "$branch" ]; then
+  gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --state open \
+    --json baseRefName,title,body,author,labels,state,isCrossRepository > "$WORK/pr-list.json" 2> "$WORK/pr-list.err" \
+    || die "could not look up the open PR of '${branch}' (gh pr list): $(cat "$WORK/pr-list.err")"
+fi
 if [ -n "$branch" ] \
-    && gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --state open \
-         --json baseRefName,title,body,author,labels,state,isCrossRepository > "$WORK/pr-list.json" 2>/dev/null \
     && jq -e 'first(.[] | select(.state == "OPEN" and (.isCrossRepository | not)))' \
          "$WORK/pr-list.json" > "$WORK/pr-view.json" 2>/dev/null; then
   pr_view_file="$WORK/pr-view.json"
@@ -125,6 +147,9 @@ RESOLVED_CONFIG="$CONFIG_FILE" GITHUB_OUTPUT="$WORK/config.out" CONFIG_NAME="$CO
   bash "$S/load-config.sh" >&2 || die "could not load the team config '${CONFIG_NAME}'"
 [ -f "$CONFIG_FILE" ] || die "no config '.github/pr-review-agent/${CONFIG_NAME}.yml' on ${GITHUB_REPOSITORY}@${DEFAULT_BRANCH}"
 config_model=$(jq -r '.agent.model // ""' "$CONFIG_FILE")
+# The agent gets the same time limit as the CI job (agent.timeout_minutes).
+timeout_s=${LOCAL_REVIEW_TIMEOUT_SECONDS:-$(( $(jq -r '.agent.timeout_minutes // 15' "$CONFIG_FILE") * 60 ))}
+[[ "$timeout_s" =~ ^[1-9][0-9]*$ ]] || die "invalid agent time limit '${timeout_s}'"
 
 # Model: --model (LOCAL_REVIEW_MODEL) > agent.model > the developer's Claude
 # settings > the CLI default. The nested session loads no settings files
@@ -152,6 +177,9 @@ model_re='^[][A-Za-z0-9._:-]{1,100}$'
 [ -z "$model" ] || [[ "$model" =~ $model_re ]] || die "invalid model '${model}'"
 
 # --- 3. Policy (base branch tip, like CI) -------------------------------------
+# load-policy.sh falls back to origin/<default> for a file missing at the base;
+# fetch it here (through the HTTPS fallback if needed), not in load-policy.sh.
+fetch_branch "$DEFAULT_BRANCH" "$(jq -r '.url // ""' <<<"$repo_json")" || die "could not fetch origin/${DEFAULT_BRANCH}"
 CONFIG_FILE="$CONFIG_FILE" AGENT_DIR="$AGENT_DIR" BASE_SHA="$BASE_SHA" DEFAULT_BRANCH="$DEFAULT_BRANCH" \
   LOAD_POLICY_SKIP_FETCH=1 bash "$S/load-policy.sh" >&2 || die "could not load the review policy"
 touch ".policy/$MARKER"
@@ -196,11 +224,14 @@ claude_args=(
   --output-format stream-json --verbose
 )
 [ -z "$model" ] || claude_args+=(--model "$model")
-echo "local-review: running the review agent (this can take several minutes)" >&2
+echo "local-review: running the review agent (this can take several minutes; agent time limit ${timeout_s}s)" >&2
 set +e
-env -u ANTHROPIC_MODEL -u GH_TOKEN -u GITHUB_TOKEN "$CLAUDE_BIN" "${claude_args[@]}" > ai-review/transcript.jsonl
+# perl's alarm survives the exec: the agent gets SIGALRM (exit 142) at the limit.
+perl -e '$t = shift; alarm $t; exec @ARGV or die "exec: $!\n"' "$timeout_s" \
+  env -u ANTHROPIC_MODEL -u GH_TOKEN -u GITHUB_TOKEN "$CLAUDE_BIN" "${claude_args[@]}" > ai-review/transcript.jsonl
 rc=$?
 set -e
+[ "$rc" -ne 142 ] || die "the review agent hit the time limit of ${timeout_s}s (agent.timeout_minutes); see ai-review/transcript.jsonl"
 [ "$rc" -eq 0 ] || die "claude exited with $rc; see ai-review/transcript.jsonl"
 [ -s ai-review/verdict.json ] || die "the agent wrote no ai-review/verdict.json; see ai-review/transcript.jsonl"
 
@@ -215,18 +246,20 @@ gate() { sed -n "s/^$1=//p" "$WORK/gate.out" | head -n1; }
 # --- 8. Verdict and body ------------------------------------------------------------
 mkdir -p "$WORK/decide/ai-review"
 cp ai-review/verdict.json "$WORK/decide/ai-review/verdict.json"
+# `|| die` after the subshell turns off errexit inside it, so each step
+# checks its own result.
 (
-  cd "$WORK/decide"
+  cd "$WORK/decide" || exit 1
   GATE_ESCALATE=$(gate escalate) GATE_REASON=$(gate reason) GATE_MATCH=$(gate match) GATE_MATCHES=$(gate matches) \
   SHADOW_MODE=true LOCAL_REVIEW=true CONFIG_SHADOW_MODE=$(jq -r '.shadow_mode' "$CONFIG_FILE") \
   LOCAL_HAS_DESCRIPTION="$has_description" \
   RUBRIC_FILE="$REPO_ROOT/.policy/rubric.md" CONFIG_NAME="$CONFIG_NAME" \
-  GITHUB_OUTPUT="$WORK/final.out" bash "$S/ai-review-compute-verdict.sh" >&2
+  GITHUB_OUTPUT="$WORK/final.out" bash "$S/ai-review-compute-verdict.sh" >&2 || exit 1
   # No calibration marker: nothing is posted.
   : > summary-marker.md
   FOLD_INLINE=true WITH_EXTRAS=true SHOW_TIP=false LOCAL_REVIEW=true \
   CONFIG_MODEL="$config_model" AGENT_MODEL=$(run_info model) AGENT_CLAUDE_CODE_VERSION=$(run_info claude_code_version) \
-  AGENT_COST_USD=$(run_info cost_usd) bash "$S/ai-review-build-body.sh" > "$WORK/body.md"
+  AGENT_COST_USD=$(run_info cost_usd) bash "$S/ai-review-build-body.sh" > "$WORK/body.md" || exit 1
 ) || die "could not build the review summary"
 
 {

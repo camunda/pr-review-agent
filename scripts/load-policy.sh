@@ -16,7 +16,9 @@
 #
 # Requires (env): CONFIG_FILE, AGENT_DIR, BASE_SHA. Run from the reviewed repo's
 # checkout root. Optional (env): DEFAULT_BRANCH, enables the fallback above;
-# LOAD_POLICY_SKIP_FETCH=1 skips the shallow fetch of BASE_SHA (local review).
+# LOAD_POLICY_SKIP_FETCH=1 skips the shallow fetch of BASE_SHA and reads the
+# default branch from refs/remotes/origin/<default> instead of fetching it (local
+# review: the caller fetched both, maybe through an HTTPS fallback).
 # Writes .policy/rubric.md, .policy/skills/NN-<name>.md and
 # .policy/skills.txt (the list rendered into the prompt).
 set -euo pipefail
@@ -41,6 +43,10 @@ resolve_default() {
   DEFAULT_RESOLVED=1
   local b="${DEFAULT_BRANCH:-}"
   { [ -n "$b" ] && [[ "$b" != -* ]] && git check-ref-format "refs/heads/$b" 2>/dev/null; } || return 0
+  if [ "${LOAD_POLICY_SKIP_FETCH:-}" = 1 ]; then
+    DEFAULT_SHA=$(git rev-parse --verify --quiet "refs/remotes/origin/${b}^{commit}") || DEFAULT_SHA=""
+    return 0
+  fi
   git fetch --quiet origin "refs/heads/$b" 2>/dev/null || return 0
   DEFAULT_SHA=$(git rev-parse --verify --quiet "FETCH_HEAD^{commit}") || DEFAULT_SHA=""
 }
