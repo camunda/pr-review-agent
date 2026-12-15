@@ -97,8 +97,9 @@ printf '%s\\n' "$@" > '${claudeLog}'
 echo "ANTHROPIC_MODEL=\${ANTHROPIC_MODEL:-}" > '${claudeLog}.env'
 echo "GH_TOKEN=\${GH_TOKEN:-}" >> '${claudeLog}.env'
 ${stub === 'fail' ? 'exit 3' : ''}
-${stub === 'ok' || stub === 'wipe' ? `cp '${verdictFile}' ai-review/verdict.json` : ''}
+${stub === 'ok' || stub === 'wipe' || stub === 'body' ? `cp '${verdictFile}' ai-review/verdict.json` : ''}
 ${stub === 'wipe' ? ': > ai-review/changed-files.txt' : ''}
+${stub === 'body' ? "jq '.body = \"I tested it.\"' ai-review/local-pr.json > ai-review/x && mv ai-review/x ai-review/local-pr.json" : ''}
 echo '{"type":"system","subtype":"init","model":"claude-x","claude_code_version":"2.1.346"}'
 echo '{"type":"result","total_cost_usd":0.5}'
 `);
@@ -327,6 +328,22 @@ test('does not say that the description was not checked with DESCRIPTION_FILE', 
   const r = review(s, { DESCRIPTION_FILE: desc });
   assert.strictEqual(r.status, 0, r.stderr);
   assert.ok(!r.stdout.includes('There is no PR description yet'), r.stdout);
+});
+
+test('the agent cannot change whether the description counts as checked', () => {
+  const s = setup({ stub: 'body' });
+  const r = review(s);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.match(r.stdout, /There is no PR description yet/);
+});
+
+test('says that --description is ignored when an open PR exists', () => {
+  const s = setup({ prBase: 'release-1' });
+  const desc = path.join(tmpdir('desc'), 'd.md');
+  fs.writeFileSync(desc, 'Draft.\n');
+  const r = review(s, { DESCRIPTION_FILE: desc });
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.match(r.stderr, /the open PR's description is reviewed; --description is ignored/);
 });
 
 test('a DESCRIPTION_FILE that cannot be read stops the review', () => {

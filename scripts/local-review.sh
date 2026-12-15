@@ -127,9 +127,9 @@ RESOLVED_CONFIG="$CONFIG_FILE" GITHUB_OUTPUT="$WORK/config.out" CONFIG_NAME="$CO
 config_model=$(jq -r '.agent.model // ""' "$CONFIG_FILE")
 
 # Model: --model (LOCAL_REVIEW_MODEL) > agent.model > the developer's Claude
-# settings > the CLI default. The nested session loads no user settings
-# (--setting-sources project) and gets no inherited ANTHROPIC_MODEL, so the
-# user's default model is passed explicitly.
+# settings > the CLI default. The nested session loads no settings files
+# (--restricted) and gets no inherited ANTHROPIC_MODEL, so the user's default
+# model is passed explicitly.
 user_settings="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
 user_model=""
 [ ! -f "$user_settings" ] || user_model=$(jq -r '.model // "" | strings' "$user_settings" 2>/dev/null || true)
@@ -163,6 +163,11 @@ ctx_out=$(DIFF_BASE="$DIFF_BASE" BASE_SHA="$BASE_SHA" PR_VIEW_JSON="$pr_view_fil
 cp ai-review/changed-files.txt "$WORK/changed-files.txt"
 uncommitted=$(sed -n 's/^uncommitted=//p' <<<"$ctx_out")
 uncommitted=${uncommitted:-0}
+# Read before the agent runs: it can edit files below ai-review/.
+has_description=$(jq -r 'if (.body // "") == "" then "false" else "true" end' ai-review/local-pr.json)
+if [ -n "$pr_view_file" ] && [ -n "${DESCRIPTION_FILE:-}" ]; then
+  echo "local-review: the open PR's description is reviewed; --description is ignored" >&2
+fi
 if [ "$(tail -n1 <<<"$ctx_out")" = "changed=0" ]; then
   echo "Nothing to review: no changes against ${base}."
   exit 0
@@ -214,7 +219,7 @@ cp ai-review/verdict.json "$WORK/decide/ai-review/verdict.json"
   cd "$WORK/decide"
   GATE_ESCALATE=$(gate escalate) GATE_REASON=$(gate reason) GATE_MATCH=$(gate match) GATE_MATCHES=$(gate matches) \
   SHADOW_MODE=true LOCAL_REVIEW=true CONFIG_SHADOW_MODE=$(jq -r '.shadow_mode' "$CONFIG_FILE") \
-  LOCAL_HAS_DESCRIPTION=$(jq -r 'if (.body // "") == "" then "false" else "true" end' "$REPO_ROOT/ai-review/local-pr.json") \
+  LOCAL_HAS_DESCRIPTION="$has_description" \
   RUBRIC_FILE="$REPO_ROOT/.policy/rubric.md" CONFIG_NAME="$CONFIG_NAME" \
   GITHUB_OUTPUT="$WORK/final.out" bash "$S/ai-review-compute-verdict.sh" >&2
   # No calibration marker: nothing is posted.

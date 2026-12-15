@@ -158,23 +158,29 @@ including the bootstrap, comes from the commit Hub's caller workflow pins.
   - Must not review the code itself and must not add findings.
   - After a review with ❌ or ❓ findings, offers to fix them; after fixes, offers to
     run the review again. Never posts to GitHub.
-- `run.sh` (about 30 lines, the only code in Hub):
-  1. If `--agent-dir PATH` is given: `exec bash PATH/scripts/local-bootstrap.sh "$@"`.
-     This is the phase-1 test path.
-  2. Else read the pin from `.github/workflows/ai-pr-review.yml` **at
+- `run.sh` (the only code in Hub) chooses the logic; the bootstrap then runs the
+  logic it came with:
+  0. Parse the options strictly (exit 2); `--agent-dir` and `--ref` stay in `run.sh`,
+     the rest goes to the bootstrap. The working directory stays as it is.
+  1. If `--agent-dir PATH` is given: use that checkout (label "local checkout PATH (NOT
+     the pin)"). If `--ref REF` is given: resolve it (label "(NOT the pin,
+     unverified)"), no check.
+  2. Else read the pin with the bootstrap's yq query from `.github/workflows/ai-pr-review.yml` **at
      `origin/<default branch>`** (after a fetch, with the same HTTPS fallback through
      `gh` as `local-review.sh`), not from the working tree.
   3. Check the SHA against `main` (see below). Then download `camunda/pr-review-agent`
      at that SHA into `${XDG_CACHE_HOME:-~/.cache}/pr-review-agent/<sha>` once
      (tarball, atomic rename).
   4. If `scripts/local-bootstrap.sh` is missing there: "Hub pins vX.Y.Z; local review
-     needs vA.B.C or later. Bump the pin or pass --agent-dir." Exit 12.
-  5. `exec bash <cache>/scripts/local-bootstrap.sh "$@"`.
+     needs a newer release. Bump the pin or pass --agent-dir." Exit 12 (with a
+     matching text for `--agent-dir` and `--ref`).
+  5. `LOCAL_REVIEW_LOGIC_LABEL=<label> exec bash <logic>/scripts/local-bootstrap.sh
+     <other options>`.
 - `run.sh` checks the pinned SHA against `main` of camunda/pr-review-agent **before**
   the download (exit 13 on a mismatch; `--ref` skips the check). The check cannot
   live only in `local-bootstrap.sh`: that script comes from the commit under test,
-  and the tarball endpoint also serves fork commits. The bootstrap checks again,
-  which costs one more API call.
+  and the tarball endpoint also serves fork commits. With `LOCAL_REVIEW_LOGIC_LABEL`
+  set, the bootstrap does not check or download again.
 - Hub's `.claude/*` and `.agents/*` changes escalate by Hub's own rules. That is
   correct for a skill that runs scripts.
 
@@ -183,8 +189,9 @@ including the bootstrap, comes from the commit Hub's caller workflow pins.
 - `plugin/scripts/bootstrap.sh` → `scripts/local-bootstrap.sh`. It is now part of the
   pinned logic, at a stable path that the Hub launcher (and a later plugin) call.
   Its options and exit codes stay as built.
-- The bootstrap also accepts being run from the cache directory of the pinned SHA. It
-  then uses that copy and labels it `<sha7> (pinned vX.Y.Z)`, with no second download.
+- With `LOCAL_REVIEW_LOGIC_LABEL` set (by a launcher), the bootstrap runs the logic it
+  belongs to under that label and does not take `--agent-dir` or `--ref` (exit 2).
+  Run directly, it still picks and downloads the pin itself.
 - `plugin/` (plugin.json, the plugin skill, the plugin README) is not part of the
   phase-2 release. It stays on `feat/local-review` for the "more repositories" case.
 - `local-review.sh`, `local-context.sh`, the prompt split, `render-prompt.sh`,

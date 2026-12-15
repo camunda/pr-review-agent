@@ -57,7 +57,7 @@ changed=$(grep -c . ai-review/changed-files.txt || true)
 read -r additions deletions < <(idiff --numstat | awk -F'\t' '
   { a += ($1 == "-" ? 0 : $1); d += ($2 == "-" ? 0 : $2) } END { print a + 0, d + 0 }')
 
-uncommitted=$(git status --porcelain "${EXCLUDE[@]}" | grep -c . || true)
+uncommitted=$(git status --porcelain --untracked-files=all "${EXCLUDE[@]}" | grep -c . || true)
 dirty=false
 [ "$uncommitted" -eq 0 ] || dirty=true
 

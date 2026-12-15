@@ -127,8 +127,12 @@ test('PR_VIEW_JSON fills title, body, author, labels and sets hasPullRequest', (
 
 test('prints the number of uncommitted and untracked files', () => {
   const { dir, base } = repo();
-  // staged.txt, keep.txt, untracked.txt, del.txt; not ignored.log, .policy/ or ai-review/
-  assert.match(run(dir, base).res.stdout, /^uncommitted=4$/m);
+  write(dir, 'newdir/one.txt', '1\n');
+  write(dir, 'newdir/two.txt', '2\n');
+  git(dir, 'config', 'status.showUntrackedFiles', 'no');
+  // staged.txt, keep.txt, untracked.txt, del.txt and both files in newdir/;
+  // not ignored.log, .policy/ or ai-review/, whatever status.showUntrackedFiles says
+  assert.match(run(dir, base).res.stdout, /^uncommitted=6$/m);
   const clean = repo({ workingChanges: false });
   assert.match(run(clean.dir, clean.base).res.stdout, /^uncommitted=0$/m);
 });
