@@ -218,6 +218,7 @@ cp ai-review/verdict.json "$WORK/decide/ai-review/verdict.json"
   cd "$WORK/decide"
   GATE_ESCALATE=$(gate escalate) GATE_REASON=$(gate reason) GATE_MATCH=$(gate match) GATE_MATCHES=$(gate matches) \
   SHADOW_MODE=true LOCAL_REVIEW=true CONFIG_SHADOW_MODE=$(jq -r '.shadow_mode' "$CONFIG_FILE") \
+  LOCAL_HAS_PR=$([ -n "$pr_view_file" ] && echo true || echo false) \
   RUBRIC_FILE="$REPO_ROOT/.policy/rubric.md" CONFIG_NAME="$CONFIG_NAME" \
   GITHUB_OUTPUT="$WORK/final.out" bash "$S/ai-review-compute-verdict.sh" >&2
   # No calibration marker: nothing is posted.

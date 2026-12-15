@@ -304,6 +304,20 @@ test('takes the PR from this repository when a fork PR has the same branch name'
   assert.strictEqual(pr.title, 'ours');
 });
 
+test('says that the description was not checked when there is no PR', () => {
+  const s = setup();
+  const r = review(s);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.match(r.stdout, /There is no open PR yet, so this run did not check the description\./);
+});
+
+test('does not say that the description was not checked when a PR exists', () => {
+  const s = setup({ prBase: 'release-1' });
+  const r = review(s);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.ok(!r.stdout.includes('There is no open PR yet'), r.stdout);
+});
+
 test('BASE_BRANCH picks the base when there is no PR', () => {
   const s = setup();
   const r = review(s, { BASE_BRANCH: 'release-1' });

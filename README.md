@@ -73,7 +73,7 @@ commit is not on `main`, 14 no git repository with a GitHub remote `origin`.
 | --- | --- | --- |
 | Diff | PR merge ref | merge-base with the base branch to the working tree, uncommitted changes included |
 | Pin and policy | merge ref / base tip | tip of `origin/<base>` |
-| PR description | yes | from the open PR of the branch in this repository (forks ignored), else `--description`, else none |
+| PR description | yes | from the open PR of the branch in this repository (forks ignored), else `--description`, else none; the status line then says the description was not checked |
 | Settings | the action's, plus the repository's project settings | project settings only (user settings isolated) |
 | Tools | `gh pr view/diff`, Read, Grep, Glob, Edit | Read, Grep, Glob, Edit |
 | Model | `agent.model`, else the action default | `--model`, `agent.model`, the developer's Claude settings, the CLI default (a warning when it can differ) |
