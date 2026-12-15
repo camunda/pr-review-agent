@@ -16,9 +16,11 @@ Wherever a later step says `gh pr view` or `gh pr diff`, use these two files
 instead. Do not try to run `gh` or `git`. The lines that are valid for
 `inline_findings[]` are the lines shown in `ai-review/local.diff`.
 
-When `hasPullRequest` is false, there is no title and no description yet. A
-rubric criterion that needs the description (for example "the author confirmed
-manual testing") is not a finding and not a blocker. Mention it once in `reason`
-as "confirm in the PR description".
+When `hasPullRequest` is false, there is no PR and no title yet.
+If `body` is not empty, it is the developer's draft PR description: check it as
+you would check a PR description. If `body` is empty, a rubric criterion that
+needs the description (for example "the author confirmed manual testing") is
+not a finding and not a blocker. Mention it once in `reason` as "confirm in the
+PR description".
 
 Read each changed file in full to understand what was there before and what the change means in context.

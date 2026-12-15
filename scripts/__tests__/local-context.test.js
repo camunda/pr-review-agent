@@ -125,6 +125,14 @@ test('PR_VIEW_JSON fills title, body, author, labels and sets hasPullRequest', (
   assert.deepStrictEqual(pr.labels, [{ name: 'ai-review' }]);
 });
 
+test('prints the number of uncommitted and untracked files', () => {
+  const { dir, base } = repo();
+  // staged.txt, keep.txt, untracked.txt, del.txt; not ignored.log, .policy/ or ai-review/
+  assert.match(run(dir, base).res.stdout, /^uncommitted=4$/m);
+  const clean = repo({ workingChanges: false });
+  assert.match(run(clean.dir, clean.base).res.stdout, /^uncommitted=0$/m);
+});
+
 test('no changes -> changed=0 and a clean tree is not dirty', () => {
   const { dir } = repo({ workingChanges: false });
   const head = git(dir, 'rev-parse', 'HEAD');

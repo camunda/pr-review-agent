@@ -600,9 +600,9 @@ test('local status line names the predicted verdict', () => {
   assert.ok(!head.includes('Shadow mode: nothing is approved.'));
 });
 
-test('local status line without a PR says that the description was not checked', () => {
-  const { head } = compute(verdictJson({ verdict: 'AUTO_APPROVE', escalation_type: 'NONE' }), { ...LOCAL, LOCAL_HAS_PR: 'false' });
-  assert.ok(head.includes('<sub>Local run: nothing is posted or approved. In CI this review would end with AUTO_APPROVE if the PR description meets the rubric. There is no open PR yet, so this run did not check the description.</sub>'), head);
+test('local status line without a description says that it was not checked', () => {
+  const { head } = compute(verdictJson({ verdict: 'AUTO_APPROVE', escalation_type: 'NONE' }), { ...LOCAL, LOCAL_HAS_DESCRIPTION: 'false' });
+  assert.ok(head.includes('<sub>Local run: nothing is posted or approved. In CI this review would end with AUTO_APPROVE if the PR description meets the rubric. There is no PR description yet, so this run did not check it.</sub>'), head);
 });
 
 test('local status line names shadow mode of the config', () => {

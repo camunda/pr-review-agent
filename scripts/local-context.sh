@@ -18,7 +18,8 @@
 # Optional (env): PR_VIEW_JSON (a file with `gh pr view --json
 # title,body,author,labels` output, when a PR exists), DESCRIPTION_FILE (the
 # description to use when there is no PR).
-# Prints "changed=<n>" as the last line on stdout; 0 means nothing to review.
+# Prints "uncommitted=<n>" (files with uncommitted or untracked changes) and,
+# as the last line on stdout, "changed=<n>"; 0 means nothing to review.
 set -euo pipefail
 
 : "${DIFF_BASE:?DIFF_BASE is required}" "${BASE_SHA:?BASE_SHA is required}"
@@ -56,8 +57,9 @@ changed=$(grep -c . ai-review/changed-files.txt || true)
 read -r additions deletions < <(idiff --numstat | awk -F'\t' '
   { a += ($1 == "-" ? 0 : $1); d += ($2 == "-" ? 0 : $2) } END { print a + 0, d + 0 }')
 
+uncommitted=$(git status --porcelain "${EXCLUDE[@]}" | grep -c . || true)
 dirty=false
-[ -z "$(git status --porcelain "${EXCLUDE[@]}")" ] || dirty=true
+[ "$uncommitted" -eq 0 ] || dirty=true
 
 pr_view='{}'
 has_pr=false
@@ -92,4 +94,5 @@ jq -n \
     branch: $branch, commits: $commits, dirty: $dirty
   }' > ai-review/local-pr.json
 
+echo "uncommitted=$uncommitted"
 echo "changed=$changed"

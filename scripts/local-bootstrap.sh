@@ -13,6 +13,11 @@
 #   4. Download the commit once to ${XDG_CACHE_HOME:-~/.cache}/pr-review-agent/<sha>.
 #   5. Run its scripts/local-review.sh (interface LOCAL_REVIEW_API=1).
 #
+# A launcher that already chose, checked and downloaded the logic (Hub's run.sh)
+# sets LOCAL_REVIEW_LOGIC_LABEL (the header text, e.g. "af6df3e (pinned v2.1.0)").
+# Steps 2–4 are then skipped: this script runs the logic it belongs to (its own
+# folder's parent) and does not take --agent-dir or --ref.
+#
 # usage: local-bootstrap.sh [--agent-dir PATH] [--ref REF] [--config NAME]
 #                           [--base BRANCH] [--description FILE] [--model MODEL]
 #
@@ -36,25 +41,8 @@ usage() {
 }
 fail() { local code=$1; shift; echo "local-review: $*" >&2; exit "$code"; }
 
-# Fetches branch $1 into refs/remotes/origin/$1. When git cannot reach origin
-# (for example an SSH remote without a loaded key), it fetches from the GitHub
-# URL $2 over HTTPS with the developer's gh login instead.
-# LOCAL_REVIEW_FETCHED lists the branches that this run fetched already (an outer
-# launcher sets it too); they are not fetched again.
-fetch_branch() {
-  local ref="+refs/heads/$1:refs/remotes/origin/$1" err
-  case " ${LOCAL_REVIEW_FETCHED:-} " in *" $1 "*) return 0 ;; esac
-  if err=$(GIT_TERMINAL_PROMPT=0 git fetch --quiet origin "$ref" 2>&1 >/dev/null); then
-    :
-  elif [ -n "${2:-}" ] && GIT_TERMINAL_PROMPT=0 git -c credential.helper= \
-      -c 'credential.helper=!gh auth git-credential' fetch --quiet "$2" "$ref" 2>/dev/null; then
-    echo "local-review: git fetch origin failed; fetched $1 from $2 with your gh login instead" >&2
-  else
-    echo "$err" >&2
-    return 1
-  fi
-  export LOCAL_REVIEW_FETCHED="${LOCAL_REVIEW_FETCHED:+$LOCAL_REVIEW_FETCHED }$1"
-}
+# shellcheck source=local-fetch.sh
+. "$(dirname "${BASH_SOURCE[0]}")/local-fetch.sh"
 
 agent_dir="" ref="" config="" base="" description="" model=""
 while [ $# -gt 0 ]; do
@@ -72,6 +60,7 @@ while [ $# -gt 0 ]; do
 done
 
 # Paths the user gave are relative to where they started.
+[ -z "$description" ] || [ -r "$description" ] || fail 2 "cannot read the --description file '${description}'"
 [ -z "$description" ] || description=$(cd "$(dirname "$description")" && echo "$PWD/$(basename "$description")")
 [ -z "$agent_dir" ] || agent_dir=$(cd "$agent_dir" 2>/dev/null && pwd) || fail 1 "--agent-dir does not exist"
 
@@ -122,7 +111,11 @@ resolve_sha() {
   gh api "repos/${AGENT_REPO}/commits/$1" --jq .sha
 }
 
-if [ -n "$agent_dir" ]; then
+if [ -n "${LOCAL_REVIEW_LOGIC_LABEL:-}" ]; then
+  [ -z "$agent_dir$ref" ] || fail 2 "the launcher already chose the review logic; --agent-dir and --ref go to the launcher"
+  logic=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+  label=$LOCAL_REVIEW_LOGIC_LABEL
+elif [ -n "$agent_dir" ]; then
   logic=$agent_dir
   label="local checkout ${agent_dir} (NOT the pin)"
 else
@@ -151,7 +144,9 @@ else
       fail 1 "could not download ${AGENT_REPO}@${sha}"
     fi
     rm -f "${tmp}.tgz"
-    mv "$tmp" "$logic" 2>/dev/null || rm -rf "$tmp" # A parallel run won the race.
+    # When a parallel run created $logic first, mv puts tmp inside it; drop that.
+    mv "$tmp" "$logic" 2>/dev/null || true
+    rm -rf "$tmp" "${logic:?}/$(basename "$tmp")"
   fi
 fi
 

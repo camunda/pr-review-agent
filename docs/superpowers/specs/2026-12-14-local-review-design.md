@@ -196,7 +196,9 @@ As built in revision 1 as `plugin/scripts/bootstrap.sh`:
 
 1. Find the caller at `origin/<default>` (yq: `uses`, `with.config`, the version
    comment). Several matches → exit 10. None → exit 11.
-2. Pick the logic: `--agent-dir`, `--ref`, the cache copy it runs from, or the pin.
+2. Pick the logic: the folder it runs from when the launcher set
+   `LOCAL_REVIEW_LOGIC_LABEL` (steps 3 and the download are then the launcher's),
+   else `--agent-dir`, `--ref` or the pin.
 3. Check the ref: `gh api repos/camunda/pr-review-agent/compare/main...<sha>` must be
    `behind` or `identical`. `--ref` skips the check with "(NOT the pin, unverified)".
 4. Run `scripts/local-review.sh` with `LOCAL_REVIEW_API=1`. API 64 → exit 12.
@@ -218,8 +220,9 @@ Unchanged from revision 1 (built and tested):
    through a temporary index), `local-pr.json`, `changed-files.txt`.
 4. **Prompt** with `render-prompt.sh`, `REVIEW_MODE=local`, `PROMPT_FILE`.
 5. **Agent.** `claude -p` with `--tools Read,Grep,Glob,Edit,Write`,
-   `--allowedTools "Read,Grep,Glob,Edit(ai-review/**)"`, `--setting-sources project`,
-   `--strict-mcp-config`, `disableAllHooks`, `ANTHROPIC_MODEL` unset. Transcript in
+   `--allowedTools "Read,Grep,Glob,Edit(ai-review/**)"`, `--restricted` (no settings files),
+   `--strict-mcp-config`, `disableAllHooks`, `ANTHROPIC_MODEL`, `GH_TOKEN` and
+   `GITHUB_TOKEN` unset. Transcript in
    `ai-review/transcript.jsonl`.
    - **Model (decided by the user).** `--model` > `agent.model` from the config >
      `model` from the developer's Claude settings > the CLI default. Every case that
@@ -258,7 +261,7 @@ problems in the output:
 | Diff | PR merge ref | merge-base with the base branch → working tree (incl. uncommitted) |
 | Pin and policy | merge ref / base tip | `origin/<base>` tip |
 | PR description | yes | from the open PR if one exists, else `--description`, else none |
-| Settings | the action's, plus the repo's project settings | project settings only (user settings isolated) |
+| Settings | the action's, plus the repo's project settings | none (`--restricted`); only the model from the user settings |
 | Tools | `gh pr view/diff`, Read, Grep, Glob, Edit | Read, Grep, Glob, Edit |
 | Model | `agent.model`, else the action default | `--model`, `agent.model`, user settings, CLI default (⚠️ when it can differ) |
 | Dedup, masking, posting | yes | no |
@@ -283,6 +286,7 @@ problems in the output:
 ## Left to the builder
 
 - The skill name, if `hub-local-review` reads badly next to `hub-review`.
-- How `local-bootstrap.sh` detects that it runs from the cache copy of the pin.
+- ~~How `local-bootstrap.sh` detects that it runs from the cache copy of the pin.~~
+  Decided: the launcher sets `LOCAL_REVIEW_LOGIC_LABEL`.
 - Cache clean-up (old SHAs).
 - Wording of the skill description so it triggers on the phrases above.

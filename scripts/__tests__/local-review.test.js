@@ -92,8 +92,10 @@ esac`);
   fs.writeFileSync(verdictFile, JSON.stringify(VERDICT));
   const stub = opts.stub || 'ok';
   fs.writeFileSync(claude, `#!/usr/bin/env bash
+if [ "$1" = --help ]; then ${opts.oldClaude ? "echo '  --setting-sources <sources>'" : "echo '  --restricted   Restricted mode'"}; exit 0; fi
 printf '%s\\n' "$@" > '${claudeLog}'
 echo "ANTHROPIC_MODEL=\${ANTHROPIC_MODEL:-}" > '${claudeLog}.env'
+echo "GH_TOKEN=\${GH_TOKEN:-}" >> '${claudeLog}.env'
 ${stub === 'fail' ? 'exit 3' : ''}
 ${stub === 'ok' || stub === 'wipe' ? `cp '${verdictFile}' ai-review/verdict.json` : ''}
 ${stub === 'wipe' ? ': > ai-review/changed-files.txt' : ''}
@@ -151,8 +153,8 @@ test('passes exactly the isolated tool set', () => {
     ['--allowedTools', 'Read,Grep,Glob,Edit(ai-review/**)'],
     ['--disallowedTools', 'Read(//proc/**)'],
     ['--permission-mode', 'default'],
-    ['--setting-sources', 'project'],
   ];
+  assert.ok(args.includes('--restricted'));
   for (const [flag, value] of pairs) assert.strictEqual(args[args.indexOf(flag) + 1], value, flag);
   assert.ok(args.includes('--strict-mcp-config'));
   assert.ok(args.includes('-p'));
@@ -210,7 +212,7 @@ test('does not pass a parent ANTHROPIC_MODEL to the agent', () => {
   const s = setup();
   const r = review(s, { ANTHROPIC_MODEL: 'claude-sonnet-5-5' });
   assert.strictEqual(r.status, 0, r.stderr);
-  assert.strictEqual(fs.readFileSync(`${s.claudeLog}.env`, 'utf8').trim(), 'ANTHROPIC_MODEL=');
+  assert.match(fs.readFileSync(`${s.claudeLog}.env`, 'utf8'), /^ANTHROPIC_MODEL=$/m);
 });
 
 test('nothing to review: no claude call', () => {
@@ -308,14 +310,31 @@ test('says that the description was not checked when there is no PR', () => {
   const s = setup();
   const r = review(s);
   assert.strictEqual(r.status, 0, r.stderr);
-  assert.match(r.stdout, /There is no open PR yet, so this run did not check the description\./);
+  assert.match(r.stdout, /There is no PR description yet, so this run did not check it\./);
 });
 
 test('does not say that the description was not checked when a PR exists', () => {
   const s = setup({ prBase: 'release-1' });
   const r = review(s);
   assert.strictEqual(r.status, 0, r.stderr);
-  assert.ok(!r.stdout.includes('There is no open PR yet'), r.stdout);
+  assert.ok(!r.stdout.includes('There is no PR description yet'), r.stdout);
+});
+
+test('does not say that the description was not checked with DESCRIPTION_FILE', () => {
+  const s = setup();
+  const desc = path.join(tmpdir('desc'), 'd.md');
+  fs.writeFileSync(desc, 'Tested by hand.\n');
+  const r = review(s, { DESCRIPTION_FILE: desc });
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.ok(!r.stdout.includes('There is no PR description yet'), r.stdout);
+});
+
+test('a DESCRIPTION_FILE that cannot be read stops the review', () => {
+  const s = setup();
+  const r = review(s, { DESCRIPTION_FILE: '/nonexistent/d.md' });
+  assert.strictEqual(r.status, 1);
+  assert.match(r.stderr, /cannot read the description file/);
+  assert.ok(!fs.existsSync(s.claudeLog), 'the agent did not run');
 });
 
 test('BASE_BRANCH picks the base when there is no PR', () => {
@@ -372,6 +391,37 @@ test('the agent gets only read and edit tools and no hooks', () => {
   const args = fs.readFileSync(s.claudeLog, 'utf8').split('\n');
   assert.strictEqual(args[args.indexOf('--tools') + 1], 'Read,Grep,Glob,Edit,Write');
   assert.strictEqual(args[args.indexOf('--settings') + 1], '{"disableAllHooks":true}');
+  assert.ok(args.includes('--restricted'), 'restricted mode: no settings files of the reviewed branch');
+  assert.ok(!args.includes('--setting-sources'));
+});
+
+test('stops with a clear message when Claude Code has no --restricted', () => {
+  const s = setup({ oldClaude: true });
+  const r = review(s);
+  assert.strictEqual(r.status, 1);
+  assert.match(r.stderr, /Claude Code .*--restricted.*update/);
+  assert.ok(!fs.existsSync(s.claudeLog), 'the agent did not run');
+});
+
+test('the agent does not get the GitHub token', () => {
+  const s = setup();
+  assert.strictEqual(review(s).status, 0);
+  assert.match(fs.readFileSync(`${s.claudeLog}.env`, 'utf8'), /^GH_TOKEN=$/m);
+});
+
+test('the header names uncommitted and untracked files', () => {
+  const s = setup();
+  write(s.dir, 'src/scratch.js', 'x\n');
+  const r = review(s);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^📝 includes 1 uncommitted or untracked file; CI reviews only pushed commits$/m);
+});
+
+test('the header has no uncommitted line for a clean tree', () => {
+  const s = setup();
+  const r = review(s);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.ok(!r.stdout.includes('📝'), r.stdout);
 });
 
 test('ignores a closed or merged PR', () => {

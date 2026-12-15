@@ -68,6 +68,15 @@ test('local mode writes PROMPT_FILE and leaves GITHUB_OUTPUT empty', () => {
   assert.deepStrictEqual(r.outputs, {});
 });
 
+test('local mode tells the agent to check a draft description in body', () => {
+  const promptFile = path.join(tmpdir('prompt'), 'prompt.md');
+  const r = render({ PR_NUMBER: 'local', REVIEW_MODE: 'local', PROMPT_FILE: promptFile });
+  assert.strictEqual(r.status, 0, r.stderr);
+  const text = fs.readFileSync(promptFile, 'utf8');
+  assert.ok(text.includes('If `body` is not empty, it is the developer\'s draft PR description'), text);
+  assert.ok(!text.includes('there is no title and no description yet'));
+});
+
 test('local mode rejects a numeric PR number', () => {
   const r = render({ PR_NUMBER: '123', REVIEW_MODE: 'local', PROMPT_FILE: path.join(tmpdir('p'), 'p.md') });
   assert.notStrictEqual(r.status, 0);

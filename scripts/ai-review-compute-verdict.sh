@@ -28,8 +28,8 @@
 # checklist when only the author can fix the blockers. LOCAL_REVIEW=true (set by
 # scripts/local-review.sh) switches to the wording of a local run, which posts
 # nothing; with it, CONFIG_SHADOW_MODE (the config's shadow_mode) and
-# LOCAL_HAS_PR (false when the branch has no open PR, so the description was
-# not checked) adjust the status line.
+# LOCAL_HAS_DESCRIPTION (false when there is neither an open PR nor a draft
+# description, so the description was not checked) adjust the status line.
 # Writes verdict/escalation_type to $GITHUB_OUTPUT.
 #
 # The checklist of blockers above the collapsed details is display only. It is
@@ -439,7 +439,7 @@ if jq -c \
   --arg shadow "${SHADOW_MODE:-false}" \
   --arg local "$local_review" \
   --arg cfg_shadow "${CONFIG_SHADOW_MODE:-false}" \
---arg has_pr "${LOCAL_HAS_PR:-true}" \
+--arg has_description "${LOCAL_HAS_DESCRIPTION:-true}" \
   --arg opt_in "${OPT_IN_LABEL:-ai-review}" \
   --argjson gate "$gate_matches" \
   --argjson headings "$rubric_headings" \
@@ -652,8 +652,8 @@ if jq -c \
         + (if $fallback then ["", "_The reviewer did not list the blockers in detail._"] else [] end)
         # One small status line instead of two paragraphs.
         + ([ (if $local == "true" then
-                (if $has_pr == "false"
-                 then "Local run: nothing is posted or approved. In CI this review would end with \($final) if the PR description meets the rubric. There is no open PR yet, so this run did not check the description."
+                (if $has_description == "false"
+                 then "Local run: nothing is posted or approved. In CI this review would end with \($final) if the PR description meets the rubric. There is no PR description yet, so this run did not check it."
                  else "Local run: nothing is posted or approved. In CI this review would end with \($final)." end),
                 (if $cfg_shadow == "true" then "The config runs CI in shadow mode, so CI approves nothing either." else empty end)
               elif $shadow == "true" then "Shadow mode: nothing is approved." else empty end),

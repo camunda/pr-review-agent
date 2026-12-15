@@ -17,13 +17,15 @@
 # Optional (env):
 #   BASE_BRANCH       base branch when the current branch has no open PR
 #                     (default: the repository's default branch)
-#   DESCRIPTION_FILE  PR description to review with when there is no PR
+#   DESCRIPTION_FILE  draft PR description to review with when there is no PR
+#                     (must be readable)
 #   LOCAL_REVIEW_MODEL  model for the agent; wins over agent.model (the header
 #                     then says the run differs from CI)
 #   CLAUDE_BIN        the Claude Code binary (default: claude)
 #   CLAUDE_CONFIG_DIR where the developer's Claude settings live (default:
 #                     ~/.claude); their `model` is used when the config sets none
-# Needs: git, gh (logged in), jq, yq v4, perl, claude.
+# Needs: git, gh (logged in), jq, yq v4, perl, claude (Claude Code with
+# --restricted).
 #
 # Output: the review body on stdout (also in ai-review/body.md), logs on stderr.
 # ai-review/verdict.json and the agent's session (ai-review/transcript.jsonl)
@@ -41,25 +43,14 @@ S="${AGENT_DIR}/scripts"
 
 die() { echo "local-review: $*" >&2; exit 1; }
 
-# Fetches branch $1 into refs/remotes/origin/$1. When git cannot reach origin
-# (for example an SSH remote without a loaded key), it fetches from the GitHub
-# URL $2 over HTTPS with the developer's gh login instead.
-# LOCAL_REVIEW_FETCHED lists the branches that this run fetched already (an outer
-# launcher sets it too); they are not fetched again.
-fetch_branch() {
-  local ref="+refs/heads/$1:refs/remotes/origin/$1" err
-  case " ${LOCAL_REVIEW_FETCHED:-} " in *" $1 "*) return 0 ;; esac
-  if err=$(GIT_TERMINAL_PROMPT=0 git fetch --quiet origin "$ref" 2>&1 >/dev/null); then
-    :
-  elif [ -n "${2:-}" ] && GIT_TERMINAL_PROMPT=0 git -c credential.helper= \
-      -c 'credential.helper=!gh auth git-credential' fetch --quiet "$2" "$ref" 2>/dev/null; then
-    echo "local-review: git fetch origin failed; fetched $1 from $2 with your gh login instead" >&2
-  else
-    echo "$err" >&2
-    return 1
-  fi
-  export LOCAL_REVIEW_FETCHED="${LOCAL_REVIEW_FETCHED:+$LOCAL_REVIEW_FETCHED }$1"
-}
+[ -z "${DESCRIPTION_FILE:-}" ] || [ -r "$DESCRIPTION_FILE" ] \
+  || die "cannot read the description file '${DESCRIPTION_FILE}'"
+# The agent runs in restricted mode (see step 6); older Claude Code lacks it.
+"$CLAUDE_BIN" --help 2>/dev/null | grep -q -- '--restricted' \
+  || die "this Claude Code has no --restricted mode, which local review needs; update Claude Code (claude update)"
+
+# shellcheck source=local-fetch.sh
+. "$(dirname "${BASH_SOURCE[0]}")/local-fetch.sh"
 
 top=$(git rev-parse --show-toplevel 2>/dev/null) || die "not inside a git repository"
 cd "$top"
@@ -170,6 +161,8 @@ ctx_out=$(DIFF_BASE="$DIFF_BASE" BASE_SHA="$BASE_SHA" PR_VIEW_JSON="$pr_view_fil
   DESCRIPTION_FILE="${DESCRIPTION_FILE:-}" bash "$S/local-context.sh") || die "could not collect the local changes"
 # The gate reads a copy: the agent can edit files below ai-review/.
 cp ai-review/changed-files.txt "$WORK/changed-files.txt"
+uncommitted=$(sed -n 's/^uncommitted=//p' <<<"$ctx_out")
+uncommitted=${uncommitted:-0}
 if [ "$(tail -n1 <<<"$ctx_out")" = "changed=0" ]; then
   echo "Nothing to review: no changes against ${base}."
   exit 0
@@ -179,17 +172,20 @@ fi
 REVIEW_MODE=local PR_NUMBER=local PROMPT_FILE="$WORK/prompt.md" CONFIG_FILE="$CONFIG_FILE" AGENT_DIR="$AGENT_DIR" \
   bash "$S/render-prompt.sh" >&2 || die "could not render the prompt"
 
-# --- 6. Agent: fresh session, project settings only, no Bash, no hooks --------
-# --tools removes every other built-in tool (an allow rule in the reviewed
-# branch's .claude/settings.json cannot bring Bash back), and no hook of the
-# reviewed branch runs on the developer's machine.
+# --- 6. Agent: fresh session, restricted, no Bash, no hooks -------------------
+# --tools removes every other built-in tool. --restricted loads no user, project
+# or local settings file, so the reviewed branch's .claude/settings.json can
+# neither allow more writes nor add hooks or an apiKeyHelper; it also keeps the
+# file tools inside the repository and refuses writes to settings and git files.
+# User settings (for example auth through `env` or apiKeyHelper) do not apply
+# either; only the model is taken over (above). The agent gets no GitHub token.
 claude_args=(
   -p "$(cat "$WORK/prompt.md")"
   --tools "Read,Grep,Glob,Edit,Write"
   --allowedTools "Read,Grep,Glob,Edit(ai-review/**)"
   --disallowedTools "Read(//proc/**)"
   --permission-mode default
-  --setting-sources project
+  --restricted
   --strict-mcp-config
   --settings '{"disableAllHooks":true}'
   --output-format stream-json --verbose
@@ -197,7 +193,7 @@ claude_args=(
 [ -z "$model" ] || claude_args+=(--model "$model")
 echo "local-review: running the review agent (this can take several minutes)" >&2
 set +e
-env -u ANTHROPIC_MODEL "$CLAUDE_BIN" "${claude_args[@]}" > ai-review/transcript.jsonl
+env -u ANTHROPIC_MODEL -u GH_TOKEN -u GITHUB_TOKEN "$CLAUDE_BIN" "${claude_args[@]}" > ai-review/transcript.jsonl
 rc=$?
 set -e
 [ "$rc" -eq 0 ] || die "claude exited with $rc; see ai-review/transcript.jsonl"
@@ -218,7 +214,7 @@ cp ai-review/verdict.json "$WORK/decide/ai-review/verdict.json"
   cd "$WORK/decide"
   GATE_ESCALATE=$(gate escalate) GATE_REASON=$(gate reason) GATE_MATCH=$(gate match) GATE_MATCHES=$(gate matches) \
   SHADOW_MODE=true LOCAL_REVIEW=true CONFIG_SHADOW_MODE=$(jq -r '.shadow_mode' "$CONFIG_FILE") \
-  LOCAL_HAS_PR=$([ -n "$pr_view_file" ] && echo true || echo false) \
+  LOCAL_HAS_DESCRIPTION=$(jq -r 'if (.body // "") == "" then "false" else "true" end' "$REPO_ROOT/ai-review/local-pr.json") \
   RUBRIC_FILE="$REPO_ROOT/.policy/rubric.md" CONFIG_NAME="$CONFIG_NAME" \
   GITHUB_OUTPUT="$WORK/final.out" bash "$S/ai-review-compute-verdict.sh" >&2
   # No calibration marker: nothing is posted.
@@ -231,6 +227,7 @@ cp ai-review/verdict.json "$WORK/decide/ai-review/verdict.json"
 {
   echo "Local review · config ${CONFIG_NAME} · pr-review-agent ${AGENT_REF_LABEL} · base ${base}"
   [ -z "$model_note" ] || echo "$model_note"
+  [ "$uncommitted" -eq 0 ] || echo "📝 includes ${uncommitted} uncommitted or untracked file$([ "$uncommitted" -eq 1 ] || echo s); CI reviews only pushed commits"
   echo
   cat "$WORK/body.md"
 } > ai-review/body.md

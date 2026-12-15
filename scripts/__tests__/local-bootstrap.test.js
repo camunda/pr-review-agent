@@ -214,6 +214,47 @@ test('--base and --description are passed on, the description as an absolute pat
   assert.strictEqual(fs.realpathSync(r.vars.DESCRIPTION_FILE), fs.realpathSync(path.join(s.dir, 'src', 'desc.md')));
 });
 
+test('a --description file that does not exist -> exit 2', () => {
+  const s = setup();
+  const r = boot(s, ['--description', 'missing/desc.md']);
+  assert.strictEqual(r.status, 2);
+  assert.match(r.stderr, /cannot read the --description file 'missing\/desc\.md'/);
+});
+
+/** A copy of this bootstrap inside an unpacked logic folder, as a launcher downloads it. */
+function launchedCopy(s) {
+  const logic = path.join(s.root, 'src-ok', 'camunda-pr-review-agent-ok');
+  for (const f of fs.readdirSync(path.join(ROOT, 'scripts')).filter((n) => n.startsWith('local-') && n.endsWith('.sh') && n !== 'local-review.sh')) {
+    fs.copyFileSync(path.join(ROOT, 'scripts', f), path.join(logic, 'scripts', f));
+  }
+  return logic;
+}
+
+test('LOCAL_REVIEW_LOGIC_LABEL: runs the logic next to it, with no pin check and no download', () => {
+  const s = setup();
+  const logic = launchedCopy(s);
+  const res = spawnSync('bash', [path.join(logic, 'scripts', 'local-bootstrap.sh')], {
+    cwd: s.dir, env: { ...s.env, LOCAL_REVIEW_LOGIC_LABEL: 'aaaaaaa (pinned v9.9.9)' }, encoding: 'utf8',
+  });
+  assert.strictEqual(res.status, 0, res.stderr);
+  assert.match(res.stdout, new RegExp(`^AGENT_DIR=${logic.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'));
+  assert.match(res.stdout, /^AGENT_REF_LABEL=aaaaaaa \(pinned v9\.9\.9\)$/m);
+  assert.match(res.stdout, /^CONFIG_NAME=team$/m);
+  assert.ok(!/tarball|compare|commits/.test(ghCalls(s)), ghCalls(s));
+});
+
+test('LOCAL_REVIEW_LOGIC_LABEL with --ref or --agent-dir -> exit 2', () => {
+  const s = setup();
+  const logic = launchedCopy(s);
+  for (const args of [['--ref', SHA_OK], ['--agent-dir', logic]]) {
+    const res = spawnSync('bash', [path.join(logic, 'scripts', 'local-bootstrap.sh'), ...args], {
+      cwd: s.dir, env: { ...s.env, LOCAL_REVIEW_LOGIC_LABEL: 'x' }, encoding: 'utf8',
+    });
+    assert.strictEqual(res.status, 2, res.stderr);
+    assert.match(res.stderr, /the launcher already chose the review logic/);
+  }
+});
+
 test('an unknown option -> exit 2 with usage', () => {
   const s = setup();
   const r = boot(s, ['--nope']);
