@@ -98,10 +98,22 @@ callers=$(grep . <<<"$callers" || true)
 if [ -z "$callers" ]; then
   fail 11 "no workflow on the default branch '${default}' calls ${AGENT_REPO}${config:+ with config '$config'}"
 fi
-if [ "$(wc -l <<<"$callers")" -gt 1 ]; then
-  awk -F'\t' '{ print "config=" $3 " workflow=" $1 }' <<<"$callers"
+# Several workflows (or jobs) can run one config, for example on pull_request and
+# on merge_group. With the same pin they are one caller. The pin does not count
+# when --ref, --agent-dir or a launcher chooses the logic.
+if [ -n "$ref$agent_dir${LOCAL_REVIEW_LOGIC_LABEL:-}" ]; then
+  callers=$(awk -F'\t' '!seen[$3]++' <<<"$callers")
+else
+  callers=$(awk -F'\t' '!seen[$2 FS $3]++' <<<"$callers")
+fi
+if [ "$(cut -f3 <<<"$callers" | sort -u | wc -l)" -gt 1 ]; then
+  awk -F'\t' '!seen[$3]++ { print "config=" $3 " workflow=" $1 }' <<<"$callers"
   echo "local-review: several pr-review-agent configs; pick one with --config" >&2
   exit 10
+fi
+if [ "$(wc -l <<<"$callers")" -gt 1 ]; then
+  wfs=$(cut -f1 <<<"$callers" | awk '!seen[$0]++' | paste -sd, - | sed 's/,/, /g')
+  fail 1 "config '$(head -n1 <<<"$callers" | cut -f3)' is pinned to different commits in ${wfs}; align the pins, or choose the logic with --ref or --agent-dir"
 fi
 IFS=$'\t' read -r _ pin config version <<<"$callers"
 [ -n "$config" ] || fail 11 "the caller workflow passes no 'config' input"

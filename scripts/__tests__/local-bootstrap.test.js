@@ -169,6 +169,26 @@ test('several callers -> exit 10 with the list; --config picks one', () => {
   assert.strictEqual(r2.vars.CONFIG_NAME, 'infra');
 });
 
+test('several workflows with the same config and pin count as one caller', () => {
+  const s = setup({ workflows: { 'ai-pr-review.yml': caller(SHA_OK, 'team'), 'merge-queue.yml': caller(SHA_OK, 'team') } });
+  const r = boot(s);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.strictEqual(r.vars.CONFIG_NAME, 'team');
+  assert.strictEqual(r.vars.AGENT_REF_LABEL, 'aaaaaaa (pinned v9.9.9)');
+});
+
+test('one config pinned to different commits -> exit 1, names the workflows; --ref still works', () => {
+  const s = setup({ workflows: { 'ai-pr-review.yml': caller(SHA_OK, 'team'), 'merge-queue.yml': caller(SHA_OLD, 'team', ' # v2.1.0') } });
+  for (const args of [[], ['--config', 'team']]) {
+    const r = boot(s, args);
+    assert.strictEqual(r.status, 1, r.stderr);
+    assert.match(r.stderr, /config 'team' is pinned to different commits in \.github\/workflows\/ai-pr-review\.yml, \.github\/workflows\/merge-queue\.yml/);
+  }
+  const r = boot(s, ['--ref', 'v9.9.9']);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.strictEqual(r.vars.CONFIG_NAME, 'team');
+});
+
 test('no caller -> exit 11', () => {
   const s = setup({ workflows: { 'ci.yml': 'on: push\njobs: {}\n' } });
   const r = boot(s);
