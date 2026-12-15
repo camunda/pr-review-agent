@@ -441,6 +441,14 @@ test('a lock of a run that no longer exists is taken over and released', () => {
   assert.ok(!fs.existsSync(lock), 'the lock is released after the run');
 });
 
+test('--model with the model of the config shows no model warning', () => {
+  const s = setup({ model: 'opus' });
+  const r = review(s, { LOCAL_REVIEW_MODEL: 'opus' });
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.ok(!/⚠️ model/.test(r.stdout + r.stderr), r.stdout + r.stderr);
+  assert.match(fs.readFileSync(s.claudeLog, 'utf8'), /^--model\nopus$/m);
+});
+
 test('a run removes only a lock that it owns', () => {
   // Another run took the lock over while this one ran (the stub writes a live pid).
   const s = setup({ stub: 'steal' });

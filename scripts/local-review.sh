@@ -175,7 +175,9 @@ user_model=""
 no_config_model="may differ from CI: the config sets no agent.model"
 if [ -n "${LOCAL_REVIEW_MODEL:-}" ]; then
   model=$LOCAL_REVIEW_MODEL
-  if [ -n "$config_model" ]; then
+  if [ "$model" = "$config_model" ]; then
+    model_note=""
+  elif [ -n "$config_model" ]; then
     model_note="⚠️ model ${model} (from --model); differs from CI: the config sets ${config_model}"
   else
     model_note="⚠️ model ${model} (from --model); ${no_config_model}"
