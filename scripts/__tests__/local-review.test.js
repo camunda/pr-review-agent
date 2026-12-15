@@ -98,7 +98,8 @@ printf '%s\\n' "$@" > '${claudeLog}'
 echo "ANTHROPIC_MODEL=\${ANTHROPIC_MODEL:-}" > '${claudeLog}.env'
 echo "GH_TOKEN=\${GH_TOKEN:-}" >> '${claudeLog}.env'
 ${stub === 'fail' ? 'exit 3' : ''}
-${stub === 'ok' || stub === 'wipe' || stub === 'body' ? `cp '${verdictFile}' ai-review/verdict.json` : ''}
+${stub === 'steal' ? `echo ${process.pid} > "$(git rev-parse --git-path local-review.lock)/pid"` : ''}
+${stub === 'ok' || stub === 'wipe' || stub === 'body' || stub === 'steal' ? `cp '${verdictFile}' ai-review/verdict.json` : ''}
 ${stub === 'wipe' ? ': > ai-review/changed-files.txt' : ''}
 ${stub === 'badjson' ? "printf '{' > ai-review/verdict.json" : ''}
 ${stub === 'sleep' ? 'exec sleep 30' : ''}
@@ -438,6 +439,28 @@ test('a lock of a run that no longer exists is taken over and released', () => {
   const r = review(s);
   assert.strictEqual(r.status, 0, r.stderr);
   assert.ok(!fs.existsSync(lock), 'the lock is released after the run');
+});
+
+test('a run removes only a lock that it owns', () => {
+  // Another run took the lock over while this one ran (the stub writes a live pid).
+  const s = setup({ stub: 'steal' });
+  const lock = path.join(s.dir, '.git', 'local-review.lock');
+  const r = review(s);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.strictEqual(fs.readFileSync(path.join(lock, 'pid'), 'utf8').trim(), String(process.pid));
+});
+
+test('a stale lock is not taken over while another run takes it over', () => {
+  const s = setup();
+  const lock = path.join(s.dir, '.git', 'local-review.lock');
+  fs.mkdirSync(lock);
+  fs.writeFileSync(path.join(lock, 'pid'), '999999');
+  fs.mkdirSync(`${lock}.takeover`);
+  const r = review(s);
+  assert.strictEqual(r.status, 1);
+  assert.match(r.stderr, /another local review is starting in this checkout/);
+  assert.ok(fs.existsSync(path.join(lock, 'pid')), 'the stale lock stays for the other run');
+  assert.ok(fs.existsSync(`${lock}.takeover`), 'the other run keeps its guard');
 });
 
 test('a DESCRIPTION_FILE that cannot be read stops the review', () => {

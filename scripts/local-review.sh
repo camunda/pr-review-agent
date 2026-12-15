@@ -61,13 +61,23 @@ REPO_ROOT=$PWD
 LOCK=$(git rev-parse --git-path local-review.lock)
 case "$LOCK" in /*) ;; *) LOCK="$REPO_ROOT/$LOCK" ;; esac
 take_lock() { mkdir "$LOCK" 2>/dev/null && echo "$$" > "$LOCK/pid"; }
+lock_owner() { cat "$LOCK/pid" 2>/dev/null || true; }
+running() { die "another local review is running in this checkout${1:+ (pid $1)}; wait for it, or remove $LOCK if none runs"; }
 if ! take_lock; then
-  lock_pid=$(cat "$LOCK/pid" 2>/dev/null || true)
-  if [ -z "$lock_pid" ] || kill -0 "$lock_pid" 2>/dev/null; then
-    die "another local review is running in this checkout${lock_pid:+ (pid $lock_pid)}; wait for it, or remove $LOCK if none runs"
+  lock_pid=$(lock_owner)
+  if [ -z "$lock_pid" ] || kill -0 "$lock_pid" 2>/dev/null; then running "$lock_pid"; fi
+  # The lock of a run that no longer exists. Only one run may take it over: the
+  # guard directory serializes the takeover, and the owner is read again under
+  # it, because another run may have taken the lock over in the meantime.
+  mkdir "$LOCK.takeover" 2>/dev/null \
+    || die "another local review is starting in this checkout; try again, or remove $LOCK.takeover if none runs"
+  if [ "$(lock_owner)" != "$lock_pid" ]; then
+    rmdir "$LOCK.takeover"
+    running "$(lock_owner)"
   fi
   rm -rf "$LOCK"
-  take_lock || die "could not lock this checkout ($LOCK)"
+  take_lock || { rmdir "$LOCK.takeover"; die "could not lock this checkout ($LOCK)"; }
+  rmdir "$LOCK.takeover"
 fi
 WORK="" own_policy=false
 cleanup() {
@@ -75,7 +85,8 @@ cleanup() {
   # .policy/ is ours once the check below passed, even when load-policy.sh
   # failed before the marker was written.
   [ "$own_policy" = false ] || rm -rf "${REPO_ROOT}/.policy"
-  rm -rf "$LOCK"
+  # Only our own lock: never one that another run holds.
+  [ "$(lock_owner)" != "$$" ] || rm -rf "$LOCK"
 }
 trap cleanup EXIT
 
