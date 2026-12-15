@@ -66,13 +66,21 @@ function setup(opts = {}) {
   const yaml = path.join(root, 'team.yml');
   fs.writeFileSync(yaml, (opts.model ? `${CONFIG}agent:\n  model: ${opts.model}\n` : CONFIG) + (opts.extraConfig || ''));
   const ghLog = path.join(root, 'gh.log');
-  const prView = opts.prBase
-    ? `echo '{"baseRefName":"${opts.prBase}","title":"feat: x","body":"Tested.","author":{"login":"octo"},"labels":[],"state":"${opts.prState || 'OPEN'}"}'`
-    : 'echo "no pull requests found" >&2; exit 1';
+  // `gh pr list` result for the branch. `gh pr view` without arguments always
+  // fails here, as it does in a clone whose remotes name the repository
+  // differently (for example origin = old name, branch remote = new name).
+  const prs = (opts.prs || (opts.prBase ? [{ base: opts.prBase, state: opts.prState }] : []))
+    .map((p) => ({
+      number: 7, baseRefName: p.base, title: p.title || 'feat: x', body: 'Tested.', author: { login: 'octo' },
+      labels: [], state: p.state || 'OPEN', isCrossRepository: !!p.cross,
+    }));
+  const prList = path.join(root, 'pr-list.json');
+  fs.writeFileSync(prList, JSON.stringify(prs));
   const bin = ghStubDir(`echo "$*" >> '${ghLog}'
 case "$*" in
   "repo view --json nameWithOwner,defaultBranchRef,url") echo '{"nameWithOwner":"acme/widgets","defaultBranchRef":{"name":"main"},"url":"${origin}"}' ;;
-  "pr view --json baseRefName,title,body,author,labels,state") ${prView} ;;
+  "pr view"*) echo 'no pull requests found for branch "acme:feature/x"' >&2; exit 1 ;;
+  "pr list --repo acme/widgets --head feature/x --state open --json "*) cat '${prList}' ;;
   "auth token") echo x ;;
   *"repos/acme/widgets/contents/.github/pr-review-agent/team.yml?ref=main"*) cat '${yaml}' ;;
   *) echo "unexpected gh $*" >&2; exit 1 ;;
@@ -268,6 +276,32 @@ test('uses the PR base and PR data when a PR exists', () => {
   assert.strictEqual(pr.hasPullRequest, true);
   assert.strictEqual(pr.title, 'feat: x');
   assert.strictEqual(pr.baseRefOid, git(s.dir, 'rev-parse', 'origin/release-1'));
+});
+
+test('finds the open PR in the repository of gh repo view, not by the remotes', () => {
+  const s = setup({ prBase: 'release-1' });
+  const r = review(s);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.match(r.stderr, /open PR found, reviewing against its base 'release-1'/);
+  assert.match(fs.readFileSync(s.ghLog, 'utf8'), /^pr list --repo acme\/widgets --head feature\/x --state open /m);
+});
+
+test('ignores a PR from a fork that has the same branch name', () => {
+  const s = setup({ prs: [{ base: 'release-1', cross: true, title: 'fork' }] });
+  const r = review(s);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.match(r.stdout, /· base main/);
+  const pr = JSON.parse(fs.readFileSync(path.join(s.dir, 'ai-review', 'local-pr.json'), 'utf8'));
+  assert.strictEqual(pr.hasPullRequest, false);
+});
+
+test('takes the PR from this repository when a fork PR has the same branch name', () => {
+  const s = setup({ prs: [{ base: 'main', cross: true, title: 'fork' }, { base: 'release-1', title: 'ours' }] });
+  const r = review(s);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.match(r.stdout, /· base release-1/);
+  const pr = JSON.parse(fs.readFileSync(path.join(s.dir, 'ai-review', 'local-pr.json'), 'utf8'));
+  assert.strictEqual(pr.title, 'ours');
 });
 
 test('BASE_BRANCH picks the base when there is no PR', () => {

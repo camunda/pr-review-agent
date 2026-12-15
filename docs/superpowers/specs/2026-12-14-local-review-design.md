@@ -208,8 +208,8 @@ Exit codes: 0 review printed, 1 failed, 2 bad usage, 10 several configs,
 
 Unchanged from revision 1 (built and tested):
 
-1. **Repository facts.** `gh repo view`; base = the open PR's base (state OPEN only),
-   else `--base`, else the default branch. `BASE_SHA` = tip of `origin/<base>`;
+1. **Repository facts.** `gh repo view`; base = the open PR's base (state OPEN only,
+   looked up by branch name in the `gh repo view` repository, fork PRs ignored), else `--base`, else the default branch. `BASE_SHA` = tip of `origin/<base>`;
    `DIFF_BASE` = merge-base with `HEAD`. Fetch falls back to HTTPS through `gh`.
 2. **Config** with `load-config.sh`; **policy** with `load-policy.sh`
    (`LOAD_POLICY_SKIP_FETCH=1`, so a full clone does not become shallow).

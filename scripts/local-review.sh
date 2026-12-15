@@ -103,10 +103,19 @@ GH_TOKEN=$(gh auth token) || die "gh auth token failed; run gh auth login"
 export GITHUB_REPOSITORY DEFAULT_BRANCH GH_TOKEN
 
 pr_view_file=""
-# Only an OPEN PR counts: a merged PR of a reused branch name must not lend its
-# base or its description (for example a manual-testing confirmation).
-if gh pr view --json baseRefName,title,body,author,labels,state > "$WORK/pr-view.json" 2>/dev/null \
-    && [ "$(jq -r '.state' "$WORK/pr-view.json")" = OPEN ]; then
+# Look the PR up by branch name in the repository that gh repo view resolved.
+# A plain `gh pr view` resolves the repository from the git remotes and finds
+# no PR when they name it differently (for example origin with an old name,
+# the branch remote with the new one). Only an OPEN PR from this repository
+# counts: a merged PR of a reused branch name must not lend its base or its
+# description (for example a manual-testing confirmation), and neither may a
+# fork PR that happens to use the same branch name.
+branch=$(git symbolic-ref --quiet --short HEAD || true)
+if [ -n "$branch" ] \
+    && gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --state open \
+         --json baseRefName,title,body,author,labels,state,isCrossRepository > "$WORK/pr-list.json" 2>/dev/null \
+    && jq -e 'first(.[] | select(.state == "OPEN" and (.isCrossRepository | not)))' \
+         "$WORK/pr-list.json" > "$WORK/pr-view.json" 2>/dev/null; then
   pr_view_file="$WORK/pr-view.json"
   base=$(jq -r '.baseRefName' "$pr_view_file")
   echo "local-review: open PR found, reviewing against its base '$base'" >&2
