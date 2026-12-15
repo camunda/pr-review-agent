@@ -29,6 +29,9 @@ case "$REVIEW_MODE" in
     echo "::error::REVIEW_MODE must be pr or local, got '$REVIEW_MODE'"; exit 1 ;;
 esac
 
+# Step 1 of the prompt exists twice: a change to prompts/context-pr.md (or to
+# a PR field it reads) needs the same change in prompts/context-local.md and
+# scripts/local-context.sh (AGENTS.md, "Local review").
 CONTEXT_FILE="${AGENT_DIR}/prompts/context-${REVIEW_MODE}.md"
 SKILLS_LIST=$(cat .policy/skills.txt)
 EXTRA_INSTRUCTIONS=$(jq -r '.policy.instructions' "$CONFIG_FILE")

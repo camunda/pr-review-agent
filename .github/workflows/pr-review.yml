@@ -171,6 +171,8 @@ jobs:
           token: ${{ steps.token.outputs.AGENT_REPO_TOKEN || github.token }}
           persist-credentials: false
 
+      # Local review: scripts/local-review.sh repeats this step. Keep it in sync
+      # (AGENTS.md, "Local review").
       - name: Load and validate team config
         id: cfg
         env:
@@ -359,6 +361,8 @@ jobs:
       # Rubric + skills into .policy/, from pr-review-agent or the PR BASE
       # commit (the default branch only if a file is missing there) — never
       # the PR head.
+      # Local review: scripts/local-review.sh repeats this step. Keep it in sync
+      # (AGENTS.md, "Local review").
       - name: Load review policy (immune to PR edits)
         env:
           CONFIG_FILE: .pr-review-agent/config.json
@@ -386,6 +390,8 @@ jobs:
       - name: Prepare verdict output directory
         run: rm -rf ai-review && mkdir ai-review
 
+      # Local review: scripts/local-review.sh repeats this step. Keep it in sync
+      # (AGENTS.md, "Local review").
       - name: Render review prompt
         id: prompt
         env:
@@ -431,6 +437,8 @@ jobs:
           # calls instead. The action puts its own --permission-mode before
           # claude_args, and the last one wins. Tested in
           # scripts/__tests__/review-step-permissions.test.js.
+          # Local review: scripts/local-review.sh passes its own tool and
+          # permission flags. Keep them in sync (AGENTS.md, "Local review").
           claude_args: >-
             --allowedTools "Bash(gh pr view:*),Bash(gh pr diff:*),Read,Grep,Glob,Edit(ai-review/**)"
             --disallowedTools "Read(//proc/**)"
@@ -605,12 +613,16 @@ jobs:
           path: ai-review-rubric
 
       # The agent's verdict can only ever be DOWNGRADED to NEEDS_HUMAN here.
+      # Local review: scripts/local-review.sh repeats this step. Keep it in sync
+      # (AGENTS.md, "Local review").
       - name: Deterministic escalation gate
         id: gate
         env:
           CONFIG_FILE: .pr-review-agent/config.json
         run: bash .pr-review-agent/scripts/gate.sh
 
+      # Local review: scripts/local-review.sh repeats this step. Keep it in sync
+      # (AGENTS.md, "Local review").
       - name: Compute final verdict and body
         id: final
         env:
