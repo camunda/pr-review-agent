@@ -15,7 +15,7 @@ flowchart LR
   subgraph decide["decide job — WRITE token, NO AI, NO key"]
     G[deterministic gate<br/>escalation.rules] --> F[compute verdict] --> R[post review / approve]
   end
-  config --> review -->|artifact| decide
+  config --> review -->|job outputs| decide
 ```
 
 ## Guarantees
@@ -86,17 +86,22 @@ flowchart LR
    commands (`--ext-diff`, `--textconv`) are not available. Neither are `gh alias set
    --shell` and `gh api --hostname`. As an extra guard, git ignores system and user
    config in the agent step. The agent can write files only below `ai-review/`, and `Read` cannot read
-   `/proc` (where the process environment, and so the key, is). Prefix rules are not a
+   `/proc` (where the process environment, and so the key, is) or `.git` (the checkout keeps
+   no credentials, but claude-code-action puts the read-only `GITHUB_TOKEN` in the origin URL
+   when `agent.allowed_bots` is empty). Prefix rules are not a
    sandbox, so guarantees 2–4 do not depend on them.
-10. **Agent output is masked before it leaves the review job.** The transcript,
-    `verdict.json` and `dedup.json` are masked (literal secret values and common token
-    shapes) in the review job, the only job that holds the key. `decide` posts text from
-    `verdict.json` and `dedup.json` on the PR. If masking fails, or if either file is a
-    symlink, a directory or another non-regular file, or is not exactly one JSON value,
-    nothing is uploaded. Masking works on the decoded JSON, so `\uXXXX` escapes do not
-    hide a secret. The review
-    job starts with an empty `ai-review/` directory, so the PR cannot place entries
-    there.
+10. **Agent output is masked before it leaves the review job, and is never stored as an
+    artifact.** `verdict.json` and `dedup.json` are masked (literal secret values and common
+    token shapes) in the review job, the only job that holds the key. They reach `decide`
+    as job outputs (compact JSON), not as an artifact: artifacts of a public repository can
+    be downloaded by any signed-in user. `decide` posts text from them on the PR. If masking
+    fails, or if either file is a symlink, a directory or another non-regular file, is not
+    exactly one JSON value, or is too large for a job output, nothing is handed over and
+    nothing is posted. The runner also drops a job output that contains a masked secret
+    value, and `decide` then fails. Masking works on the decoded JSON, so `\uXXXX` escapes
+    do not hide a secret. The session transcript stays on the runner: it is not uploaded
+    and not written to the step summary. The review job starts with an empty `ai-review/`
+    directory, so the PR cannot place entries there.
 
 ## Public repositories
 
@@ -118,9 +123,6 @@ so an agent that still finds a way to run code can send the key to any host (see
   guarantees 2 and 3: the worst case is a wrong AUTO_APPROVE on a path that is not an
   escalation path, while required checks pass. That approval does not satisfy
   required-reviewer protection.
-- **Secrets in the transcript.** The masked transcript is uploaded as an artifact.
-  Masking removes known secret values and common token shapes. It does not stop a
-  hijacked agent from encoding a secret it read, for example as base64.
 - **The wrapping token is in the run log.** It is not masked (masked values do not cross
   jobs), so the `review` job log shows it, which on a public repository anyone can read.
   It is single-use: a normal run redeems it right after the log line, and if someone

@@ -145,7 +145,7 @@ test('a masking failure leaves no half-masked output behind', () => {
 });
 
 // In-place mode: the review job masks verdict.json and dedup.json before the
-// `ai-review-verdict` upload, because `decide` posts their text on the PR.
+// job-output handoff to `decide`, because `decide` posts their text on the PR.
 
 /** Run the script in in-place mode on the given files. */
 function runInPlace(files, { runnerTemp = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-review-runner-temp-')) } = {}) {

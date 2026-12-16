@@ -1,3 +1,4 @@
+# owner: @camunda/ple
 name: pr-review-agent
 
 # Reusable AI pull-request review. Call it from a `pull_request` workflow in
@@ -127,7 +128,6 @@ jobs:
       allowed_bots: ${{ steps.cfg.outputs.allowed_bots }}
       opt_in_label: ${{ steps.cfg.outputs.opt_in_label }}
       needs_human_label: ${{ steps.cfg.outputs.needs_human_label }}
-      capture_alert_mentions: ${{ steps.cfg.outputs.capture_alert_mentions }}
       rubric_ref: ${{ steps.cfg.outputs.rubric_ref }}
     steps:
       - name: Check Vault auth method
@@ -292,8 +292,10 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      session_captured: ${{ steps.session_check.outputs.captured }}
       reviewed: ${{ steps.reviewed.outputs.reviewed }}
+      # Masked agent output (compact JSON). Untrusted: `decide` only downgrades.
+      verdict: ${{ steps.handoff.outputs.verdict }}
+      dedup: ${{ steps.handoff.outputs.dedup }}
       # From the session transcript, for the footer of the review comment.
       # Untrusted: `decide` validates them before use (ai-review-footer.sh).
       agent_model: ${{ steps.run_info.outputs.model }}
@@ -347,10 +349,15 @@ jobs:
           fi
 
       # Reviewed repo first: its checkout cleans the workspace root.
+      # persist-credentials: false keeps the token out of the git config while
+      # the agent reads this checkout. claude-code-action may still put its
+      # own token in the origin URL, so the agent cannot Read .git (see the
+      # claude step).
       - name: Check out the reviewed repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Download pr-review-agent bundle
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -427,7 +434,9 @@ jobs:
           # `gh alias` (runs commands), no `gh api` (can target another host),
           # and file writes only below ai-review/ (Edit rules cover the Write
           # tool; a `Write(path)` rule is ignored). Read cannot reach /proc (the
-          # key is in /proc/self/environ). Prefix rules are not a sandbox: the
+          # key is in /proc/self/environ) or .git (without `allowed_bots`, the
+          # action writes its token into the origin URL in .git/config; Read
+          # rules also apply to Grep and Glob). Prefix rules are not a sandbox: the
           # design still treats everything produced on this runner as
           # untrusted (docs/security-model.md).
           #
@@ -441,7 +450,7 @@ jobs:
           # permission flags. Keep them in sync (AGENTS.md, "Local review").
           claude_args: >-
             --allowedTools "Bash(gh pr view:*),Bash(gh pr diff:*),Read,Grep,Glob,Edit(ai-review/**)"
-            --disallowedTools "Read(//proc/**)"
+            --disallowedTools "Read(//proc/**),Read(./.git/**)"
             --permission-mode default${{ needs.config.outputs.model != '' && format(' --model {0}', needs.config.outputs.model) || '' }}
 
       # The agent could write files (only below ai-review/, unless it escaped
@@ -484,7 +493,7 @@ jobs:
         run: test -f ai-review/verdict.json
 
       # `decide` posts this text on the PR (publicly, on a public repo). Fail
-      # closed: if masking fails, nothing is uploaded and nothing is posted.
+      # closed: if masking fails, nothing is handed over and nothing is posted.
       - name: Mask secrets from verdict and dedup files
         env:
           # Passed via env (read from %ENV), never on argv.
@@ -492,15 +501,13 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash .trusted-agent/scripts/ai-review-mask-session.sh ai-review/verdict.json ai-review/dedup.json
 
-      - name: Upload verdict artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ai-review-verdict
-          path: |
-            ai-review/verdict.json
-            ai-review/dedup.json
-          if-no-files-found: error
-          retention-days: 30
+      # Job outputs, not an artifact: artifacts of a public repository can be
+      # downloaded by any signed-in user, and no agent output is kept there.
+      - name: Hand over verdict and dedup files to decide
+        id: handoff
+        env:
+          HANDOFF: export
+        run: bash .trusted-agent/scripts/ai-review-handoff.sh
 
       - name: Mark reviewed
         id: reviewed
@@ -534,35 +541,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash .trusted-agent/scripts/ai-review-run-info.sh
 
-      - name: Upload review session transcript (masked)
-        id: session_upload
-        if: always()
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ai-review-session
-          path: ${{ env.SESSION_MASKED_FILE }}
-          if-no-files-found: warn
-          retention-days: 30
-
-      - name: Record whether the session transcript was captured
-        id: session_check
-        if: always()
-        env:
-          ARTIFACT_ID: ${{ steps.session_upload.outputs.artifact-id }}
-          AGENT_OUTCOME: ${{ steps.claude.outcome }}
-        run: |
-          out="${SESSION_MASKED_FILE}"
-          if [ -n "${ARTIFACT_ID:-}" ] && [ -f "$out" ] && [ -s "$out" ]; then
-            echo "captured=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "captured=false" >> "$GITHUB_OUTPUT"
-            # Only a run whose agent step ran can have lost a transcript. A run
-            # that failed earlier (e.g. policy loading) has none to capture.
-            if [ "${AGENT_OUTCOME:-}" != "skipped" ]; then
-              echo "::warning::AI review session transcript not captured (artifact-id='${ARTIFACT_ID:-}')"
-            fi
-          fi
+      # The transcript stays on this runner: it is never uploaded as an
+      # artifact or written to the step summary (docs/security-model.md).
 
   # ---------------------------------------------------------------------------
   # Job 2 — the gate + action. Holds the ONLY write token. Runs NO AI and has no
@@ -597,11 +577,12 @@ jobs:
           name: pr-review-agent-bundle
           path: .pr-review-agent
 
-      - name: Download verdict artifact
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: ai-review-verdict
-          path: ai-review
+      - name: Read verdict and dedup files from the review job
+        env:
+          HANDOFF: import
+          VERDICT_JSON: ${{ needs.review.outputs.verdict }}
+          DEDUP_JSON: ${{ needs.review.outputs.dedup }}
+        run: bash .pr-review-agent/scripts/ai-review-handoff.sh
 
       # Display only (groups the checklist of blockers): without it, every
       # rubric item is listed as needing a human approval.
@@ -665,35 +646,3 @@ jobs:
           AGENT_CLAUDE_CODE_VERSION: ${{ needs.review.outputs.agent_claude_code_version }}
           AGENT_COST_USD: ${{ needs.review.outputs.agent_cost_usd }}
         run: bash .pr-review-agent/scripts/ai-review-approve.sh
-
-      # Only job with pull-requests: write, so the transcript-capture alert lives
-      # here. Fail closed: anything but a confirmed capture posts an alert;
-      # a confirmed capture deletes stale alerts.
-      - name: Notify on session transcript capture status
-        if: always()
-        continue-on-error: true
-        env:
-          CAPTURED: ${{ needs.review.outputs.session_captured }}
-          MENTIONS: ${{ needs.config.outputs.capture_alert_mentions }}
-        run: |
-          set -uo pipefail
-          marker='<!-- ai-review-session-capture -->'
-          existing="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" \
-            --jq ".[] | select(.user.login == \"github-actions[bot]\") | select(.body | contains(\"${marker}\")) | .id")"
-          keep=""
-          if [ "${CAPTURED:-}" != "true" ]; then
-            cc=""
-            [ -n "${MENTIONS:-}" ] && cc=" cc ${MENTIONS}"
-            body="⚠️ The AI review **session transcript was not captured** for the latest run — the \`ai-review-session\` artifact is missing or empty. This is most likely a \`claude-code-action\` output change (or a failed mask/upload); the review itself was unaffected.${cc}
-
-          ${marker}"
-            keep="$(gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" -f body="$body" --jq '.id' || true)"
-            if [ -z "$keep" ]; then
-              echo "::warning::Failed to post capture-break alert; leaving existing alerts intact"
-              exit 0
-            fi
-          fi
-          for id in $existing; do
-            [ "$id" = "$keep" ] && continue
-            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/issues/comments/${id}" || true
-          done

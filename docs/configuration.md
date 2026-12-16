@@ -104,8 +104,9 @@ escalation:
       paths: ["db/*", "*/migrations/*"]
 
 notifications:
-  # Tagged when the agent's session transcript was not captured.
-  capture_alert_mentions: ["@my-user", "@camunda/my-team"]
+  # Deprecated, has no effect: the session transcript is no longer uploaded,
+  # so there is no capture alert. Still accepted, with a warning.
+  capture_alert_mentions: []
 ```
 
 ### Runs started by bots

@@ -133,7 +133,8 @@ example `env` or `apiKeyHelper`) does not apply either.
 | `load-policy.sh` | review | Copies the rubric and skills into `.policy/` from this repo or the PR base commit (default branch if missing there) |
 | `render-prompt.sh` | review | Fills in the prompt placeholders |
 | `ai-review-dedup-findings.sh` | review | LLM pass that drops findings already raised in earlier rounds (fail-open) |
-| `ai-review-mask-session.sh` | review | Removes secrets from the agent transcript, verdict and dedup files before upload |
+| `ai-review-mask-session.sh` | review | Removes secrets from the agent transcript (read on the runner only, for the footer), verdict and dedup files |
+| `ai-review-handoff.sh` | review, decide | Hands the masked verdict and dedup files to `decide` as job outputs, never as an artifact (fail closed) |
 | `gate.sh` | decide | Deterministic escalation from the changed-file list |
 | `ai-review-compute-verdict.sh` | decide | Combines the agent verdict, gate result and confidence floor, and builds the review payloads |
 | `ai-review-build-body.sh` | decide | Puts the review body together: checklist, findings that are not shown inline, already-raised findings, details, footer, marker |

@@ -180,6 +180,12 @@ if [ -n "$errors" ]; then
   exit 1
 fi
 
+# Deprecated: the session transcript is no longer uploaded, so there is no
+# capture alert. The key stays valid so that existing configs keep loading.
+if [ "$(jq '.notifications.capture_alert_mentions | length' <<<"$resolved")" -gt 0 ]; then
+  echo "::warning::${src}: notifications.capture_alert_mentions is deprecated and has no effect (the session transcript is no longer uploaded). Remove it." >&2
+fi
+
 # Agent-sourced policy files must exist in this checkout; repo-sourced ones are
 # resolved later against the PR base commit (load-policy.sh).
 while IFS= read -r p; do
@@ -221,7 +227,6 @@ if [ -n "${GITHUB_OUTPUT:-}" ]; then
     echo "opt_in_label=$(jq -r '.triggers.opt_in_label' <<<"$resolved")"
     echo "max_auto_reviews=$(jq -r '.triggers.max_auto_reviews' <<<"$resolved")"
     echo "needs_human_label=$(jq -r '.labels.needs_human' <<<"$resolved")"
-    echo "capture_alert_mentions=$(jq -r '.notifications.capture_alert_mentions | join(" ")' <<<"$resolved")"
     echo "rubric_ref=$(jq -r '.policy.rubric | if .from == "agent" then "Rubric: `\(.path)` in pr-review-agent." else "Rubric: `\(.path)`." end' <<<"$resolved")"
   } >> "$GITHUB_OUTPUT"
 fi

@@ -1,19 +1,21 @@
 #!/usr/bin/env bash
 # Mask secrets out of files the AI review agent produced before they leave the
 # review job (the only job that holds the Anthropic key). Actions masks secrets
-# in run LOGS but not in ARTIFACT contents; this reaches the same parity by
-# redacting known secret values plus common plaintext token shapes.
+# in run LOGS but not in file contents, and the PR comment is built from these
+# files; this reaches the same parity by redacting known secret values plus
+# common plaintext token shapes.
 #
 # Two modes:
 #   - No arguments: masks a COPY of the session transcript (EXECUTION_FILE ->
 #     MASKED_FILE). On any problem (no transcript, masking failure, empty
-#     output) it removes the output file and exits 0: capture is reported by a
-#     separate step and must never fail the read-only review.
+#     output) it removes the output file and exits 0: the masked copy only feeds the
+#     run info in the review footer and must never fail the read-only review.
+#     The transcript itself never leaves the runner.
 #   - FILE...: masks each file IN PLACE (verdict.json, dedup.json). A missing
 #     file is skipped. Each file must hold exactly one JSON value. Fail closed:
 #     a symlink, a directory or any other non-regular file, content that is
 #     not one JSON value, or a masking failure makes the script exit non-zero,
-#     so the step fails and nothing unmasked is uploaded.
+#     so the step fails and nothing unmasked is handed over to `decide`.
 #
 # Scope: this seals ACCIDENTAL leakage (a secret the agent incidentally read
 # into its output). It is NOT a defense against a prompt-injected agent that

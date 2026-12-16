@@ -43,7 +43,3 @@ escalation:
       paths: ["*/auth/*", "*/security/*"]
     - reason: build config
       paths: ["pom.xml", "*/pom.xml", "package.json", "*/package.json"]
-
-notifications:
-  # Tagged when the agent's session transcript could not be captured.
-  capture_alert_mentions: ["@camunda/my-team"]

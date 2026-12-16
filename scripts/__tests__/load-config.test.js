@@ -129,6 +129,14 @@ for (const [label, [yaml, pattern]] of Object.entries(invalid)) {
   });
 }
 
+test('notifications.capture_alert_mentions still loads, warns that it is deprecated and sets no output', () => {
+  const res = load(`${MINIMAL_CONFIG}\nnotifications:\n  capture_alert_mentions: ["@camunda/my-team"]\n`);
+  assert.strictEqual(res.status, 0, res.stderr);
+  assert.match(res.stderr, /::warning::.*capture_alert_mentions is deprecated and has no effect/);
+  assert.ok(!('capture_alert_mentions' in res.outputs));
+  assert.doesNotMatch(load(MINIMAL_CONFIG).stderr, /deprecated/);
+});
+
 test('the example team config is valid', () => {
   const yaml = fs.readFileSync(path.join(ROOT, 'examples', 'config', 'my-team.yml'), 'utf8');
   const res = load(yaml);

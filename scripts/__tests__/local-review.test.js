@@ -181,7 +181,7 @@ test('passes exactly the isolated tool set', () => {
   const args = fs.readFileSync(s.claudeLog, 'utf8').split('\n');
   const pairs = [
     ['--allowedTools', 'Read,Grep,Glob,Edit(ai-review/**)'],
-    ['--disallowedTools', 'Read(//proc/**)'],
+    ['--disallowedTools', 'Read(//proc/**),Read(./.git/**)'],
     ['--permission-mode', 'default'],
   ];
   assert.ok(args.includes('--restricted'));

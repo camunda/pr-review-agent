@@ -235,7 +235,7 @@ claude_args=(
   -p "$(cat "$WORK/prompt.md")"
   --tools "Read,Grep,Glob,Edit,Write"
   --allowedTools "Read,Grep,Glob,Edit(ai-review/**)"
-  --disallowedTools "Read(//proc/**)"
+  --disallowedTools "Read(//proc/**),Read(./.git/**)"
   --permission-mode default
   --restricted
   --strict-mcp-config
