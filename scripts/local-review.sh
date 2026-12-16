@@ -6,7 +6,8 @@
 # It reuses the CI scripts of this checkout (AGENT_DIR): load-config.sh (team
 # config from the default branch), load-policy.sh (rubric and skills at the base
 # branch tip), render-prompt.sh (REVIEW_MODE=local), gate.sh (from the local
-# file list), ai-review-compute-verdict.sh and ai-review-build-body.sh. The agent
+# file list), ai-review-compute-verdict.sh, ai-review-build-body.sh and
+# ai-review-api-error.sh (when the agent call fails). The agent
 # runs as a fresh, isolated `claude -p` with no Bash tool: its input is in files.
 #
 # Interface (LOCAL_REVIEW_API=1). Requires (env):
@@ -251,8 +252,15 @@ perl -e '$t = shift; alarm $t; exec @ARGV or die "exec: $!\n"' "$timeout_s" \
 rc=$?
 set -e
 [ "$rc" -ne 142 ] || die "the review agent hit the time limit of ${timeout_s}s (agent.timeout_minutes); see ai-review/transcript.jsonl"
-[ "$rc" -eq 0 ] || die "claude exited with $rc; see ai-review/transcript.jsonl"
-[ -s ai-review/verdict.json ] || die "the agent wrote no ai-review/verdict.json; see ai-review/transcript.jsonl"
+# Like the CI step "Report an Anthropic API error from the session transcript":
+# the status code, the error type and a fixed hint, when the session failed.
+api_error() {
+  local line
+  line=$(EXECUTION_FILE="$REPO_ROOT/ai-review/transcript.jsonl" LOCAL_REVIEW=true bash "$S/ai-review-api-error.sh" 2>/dev/null || true)
+  [ -z "$line" ] || echo "local-review: $line" >&2
+}
+[ "$rc" -eq 0 ] || { api_error; die "claude exited with $rc; see ai-review/transcript.jsonl"; }
+[ -s ai-review/verdict.json ] || { api_error; die "the agent wrote no ai-review/verdict.json; see ai-review/transcript.jsonl"; }
 
 EXECUTION_FILE="$REPO_ROOT/ai-review/transcript.jsonl" GITHUB_OUTPUT="$WORK/run-info.out" bash "$S/ai-review-run-info.sh" >&2 || true
 run_info() { sed -n "s/^$1=//p" "$WORK/run-info.out" 2>/dev/null | head -n1; }

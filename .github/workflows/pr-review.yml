@@ -534,6 +534,21 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash .trusted-agent/scripts/ai-review-run-info.sh
 
+      # When the agent's API call failed (for example an invalid key), the
+      # cause is only in the transcript. This writes its status code and error
+      # type, with a fixed hint per type, as an error annotation and to the job
+      # summary. It never echoes free text from the transcript. Reads the
+      # MASKED transcript. Never fails the job and never hides the agent
+      # step's own failure: it only adds information.
+      # Local review: scripts/local-review.sh prints the same hint when its
+      # agent call fails (AGENTS.md, "Local review").
+      - name: Report an Anthropic API error from the session transcript
+        if: always()
+        continue-on-error: true
+        env:
+          EXECUTION_FILE: ${{ env.SESSION_MASKED_FILE }}
+        run: bash .trusted-agent/scripts/ai-review-api-error.sh
+
       - name: Upload review session transcript (masked)
         id: session_upload
         if: always()
