@@ -134,6 +134,7 @@ example `env` or `apiKeyHelper`) does not apply either.
 | `render-prompt.sh` | review | Fills in the prompt placeholders |
 | `ai-review-dedup-findings.sh` | review | LLM pass that drops findings already raised in earlier rounds (fail-open) |
 | `ai-review-mask-session.sh` | review | Removes secrets from the agent transcript, verdict and dedup files before upload |
+| `ai-review-api-error.sh` | review | When the agent's API call failed, writes its status code and error type with a fixed hint (for example "check the key in Vault") to the job log and summary |
 | `gate.sh` | decide | Deterministic escalation from the changed-file list |
 | `ai-review-compute-verdict.sh` | decide | Combines the agent verdict, gate result and confidence floor, and builds the review payloads |
 | `ai-review-build-body.sh` | decide | Puts the review body together: checklist, findings that are not shown inline, already-raised findings, details, footer, marker |

@@ -34,7 +34,7 @@ function write(dir, rel, content) {
 
 /**
  * A repo with a bare origin (main, release-1) and a feature branch, plus stubs.
- * opts: { model, prBase, stub: 'ok'|'fail'|'noverdict', noChange }
+ * opts: { model, prBase, stub: 'ok'|'fail'|'apierror'|'noverdict', noChange }
  */
 function setup(opts = {}) {
   const root = tmpdir('lrev');
@@ -98,6 +98,7 @@ printf '%s\\n' "$@" > '${claudeLog}'
 echo "ANTHROPIC_MODEL=\${ANTHROPIC_MODEL:-}" > '${claudeLog}.env'
 echo "GH_TOKEN=\${GH_TOKEN:-}" >> '${claudeLog}.env'
 ${stub === 'fail' ? 'exit 3' : ''}
+${stub === 'apierror' ? `echo '{"type":"result","is_error":true,"api_error_status":401,"api_error_type":"authentication_error","result":"Invalid API key ::error::x"}'; exit 1` : ''}
 ${stub === 'steal' ? `echo ${process.pid} > "$(git rev-parse --git-path local-review.lock)/pid"` : ''}
 ${stub === 'ok' || stub === 'wipe' || stub === 'body' || stub === 'steal' ? `cp '${verdictFile}' ai-review/verdict.json` : ''}
 ${stub === 'wipe' ? ': > ai-review/changed-files.txt' : ''}
@@ -262,6 +263,23 @@ test('agent exit code fails the run and leaves no old body', () => {
   assert.match(r.stderr, /claude exited with 3/);
   assert.ok(!r.stdout.includes('OLD BODY'));
   assert.ok(!fs.existsSync(path.join(s.dir, 'ai-review', 'body.md')));
+});
+
+test('a failed API call prints the status, type and local hint, never the result text', () => {
+  const s = setup({ stub: 'apierror' });
+  const r = review(s);
+  assert.strictEqual(r.status, 1);
+  assert.match(r.stderr, /local-review: Anthropic API call failed: 401 authentication_error\. Check the API key or the login that Claude Code uses/);
+  assert.match(r.stderr, /claude exited with 1/);
+  assert.ok(!r.stderr.includes('Invalid API key'), r.stderr);
+  assert.ok(!r.stderr.includes('::error::'), r.stderr);
+});
+
+test('an agent failure without an API error adds no API line', () => {
+  const s = setup({ stub: 'fail' });
+  const r = review(s);
+  assert.strictEqual(r.status, 1);
+  assert.ok(!r.stderr.includes('Anthropic API call failed'), r.stderr);
 });
 
 test('no verdict file fails the run', () => {
