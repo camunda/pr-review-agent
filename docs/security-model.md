@@ -12,7 +12,7 @@ flowchart LR
     U[unwrap the key once] --> P[policy from pr-review-agent<br/>or PR base commit<br/>(else default branch)] --> A[Claude agent] --> V[(verdict.json)]
     V --> D[dedup LLM pass<br/>trusted re-checkout]
   end
-  subgraph decide["decide job — WRITE token, NO AI, NO key"]
+  subgraph decide["decide job — WRITE token, NO AI, NO Anthropic key<br/>(id-token only for the optional approval App)"]
     G[deterministic gate<br/>escalation.rules] --> F[compute verdict] --> R[post review / approve]
   end
   config --> review -->|artifact| decide
@@ -67,10 +67,19 @@ flowchart LR
    checks, which the PR author cannot redefine. It approves only if the PR head is
    still the commit the agent reviewed, both before and after that wait, and it
    anchors the approval to that commit (`commit_id`). Runs for the same PR also cancel
-   each other (workflow-level `concurrency`). An approval from `github-actions[bot]` does not
-   count toward required-reviewer branch protection.
-8. **The agent's job cannot reach Vault.** Only the `config` job logs in to Vault (JWT),
-   and only it has `id-token: write`. A team's Vault role can usually read far
+   each other (workflow-level `concurrency`). An approval from `github-actions[bot]` counts
+   toward the required number of approvals. But any workflow in the repository can submit
+   one when the repository allows Actions to approve pull requests, so it does not show
+   that pr-review-agent approved. With `approval_app_vault_path`, a GitHub App submits the
+   approval instead (see guarantee 8). Neither approval satisfies a code-owner review.
+8. **The agent's job cannot reach Vault.** Only the `config` job and, with
+   `approval_app_vault_path`, the `decide` job log in to Vault (JWT). Only these two jobs
+   have `id-token: write`, and neither runs AI or PR code. `decide` reads only the
+   approval App's client ID and private key, only when an approval is due, and mints a
+   token that can only write pull requests. The App approval is only as strong as the
+   Vault role: bind the role that can read the App key to this workflow
+   (`job_workflow_ref`), or any workflow in the repository with `id-token: write` can read
+   the key. A team's Vault role can usually read far
    more than the Anthropic key. So `config` wraps only the key in a single-use Vault
    response-wrapping token with a TTL of 5 minutes. This follows Infrastructure's
    [Vault secrets in agentic workflows](https://docs.int.camunda.com/docs/vault/vault-secrets-in-agentic-workflows)

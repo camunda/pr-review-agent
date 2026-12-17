@@ -201,6 +201,21 @@ test('max_auto_reviews: only github-actions[bot] reviews with the marker are cou
   assert.strictEqual(out.run, 'true', 'two real reviews plus three look-alikes stay under a cap of 3');
 });
 
+test('max_auto_reviews: an approval posted by a GitHub App (approval_app_vault_path) counts', () => {
+  // With approval_app_vault_path the approving review comes from the App, not from
+  // github-actions[bot]. It carries the same marker and must use up the budget too.
+  const app = { id: 50, user: { login: 'camunda-pr-review-agent[bot]', type: 'Bot' }, body: `Summary\n${MARKER}\n` };
+  const out = decide(event(), { config: CAP_CONFIG, reviews: [...agentReviews(2), app] });
+  assert.strictEqual(out.run, 'false');
+  assert.strictEqual(out.review_count, '3');
+});
+
+test('max_auto_reviews: a human account that quotes the marker never counts', () => {
+  const human = { id: 51, user: { login: 'mallory', type: 'User' }, body: `Summary\n${MARKER}\n` };
+  const out = decide(event(), { config: CAP_CONFIG, reviews: [...agentReviews(2), human] });
+  assert.strictEqual(out.run, 'true');
+});
+
 test('max_auto_reviews: a labeled event for the opt-in label bypasses the cap', () => {
   const out = decide(event({ action: 'labeled', label: 'ai-review', labels: ['ai-review'] }), { config: CAP_CONFIG, reviews: agentReviews(9) });
   assert.strictEqual(out.run, 'true');

@@ -25,10 +25,15 @@
 #   - the PR has not reached triggers.max_auto_reviews (when set). The count is
 #     the number of earlier agent reviews of THIS config on the PR, read from the
 #     `<!-- ai-review verdict= ... config=NAME -->` marker on github-actions[bot]
-#     reviews, so two configs in one repository (two teams) each get their own
-#     budget. A review whose marker has no `config=` (posted before the marker
-#     carried it) counts toward every config, so the cap never loosens on PRs
-#     that are already in flight. A manual request (a `labeled` event for the
+#     reviews and on reviews of GitHub Apps (with `approval_app_vault_path` the
+#     approving review comes from the App; its login is not known here). Only
+#     bot accounts count: a person who quotes the marker never does, and a
+#     foreign bot with the marker can only use up the budget, never raise it.
+#     Two configs in one repository (two teams) each get their own budget,
+#     because a review counts only for the config in its marker. A review
+#     whose marker has no `config=` (posted before the marker carried it)
+#     counts toward every config, so the cap never loosens on PRs that are
+#     already in flight. A manual request (a `labeled` event for the
 #     opt-in label) and an Actions re-run (GITHUB_RUN_ATTEMPT > 1) are never
 #     capped. If the reviews cannot be listed the cap is not enforced: a broken
 #     lookup must not block a review.
@@ -95,7 +100,8 @@ if [ "$run" = true ]; then
       # review: it counts for every config. A body that has the marker prefix
       # but no closing `-->` is treated the same way.
       count=$(jq --arg cfg "${CONFIG_NAME:-}" '
-        [.[][] | select(.user.login == "github-actions[bot]")
+        [.[][] | select(.user.login == "github-actions[bot]"
+                        or ((.user.type // "") == "Bot" and ((.user.login // "") | endswith("[bot]"))))
          | select((.body // "") | contains("<!-- ai-review verdict="))
          | ([.body | scan("<!-- ai-review verdict=[^>]*-->")] | last // "") as $marker
          | ([$marker | capture(" config=(?<c>[^ >]+)") | .c][0] // "") as $c

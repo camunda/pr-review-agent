@@ -38,8 +38,8 @@ jobs:
       pull-requests: write
       checks: read
       statuses: read
-      # Vault login. Only the config job (no AI) uses it; the agent's job does
-      # not get it.
+      # Vault login. The config job and, with approval_app_vault_path, the
+      # decide job use it (neither runs AI); the agent's job does not get it.
       id-token: write
     uses: camunda/pr-review-agent/.github/workflows/pr-review.yml@<commit-sha> # vX.Y.Z
     with:
@@ -48,6 +48,7 @@ jobs:
       # force_shadow_mode: true   # comment-only even if the config says live
       # runs_on: ubuntu-latest
       # agent_repo_token_vault_secret: "secret/data/products/<team>/ci/github PR_REVIEW_AGENT_READ_TOKEN"
+      # approval_app_vault_path: "secret/data/products/<team>/ci/github.com/apps/camunda/<app>"
     secrets:
       VAULT_ADDR: ${{ secrets.VAULT_ADDR }}
       VAULT_JWT_PATH: ${{ secrets.VAULT_JWT_PATH }}

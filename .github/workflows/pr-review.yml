@@ -63,6 +63,19 @@ on:
         required: false
         type: string
         default: jwt
+      approval_app_vault_path:
+        description: >-
+          Optional Vault path of a GitHub App that submits the approval instead
+          of github-actions[bot], for example
+          "secret/data/products/<team>/ci/github.com/apps/camunda/<app>". The
+          path must hold GITHUB_APP_CLIENT_ID and GITHUB_APP_PRIVATE_KEY, and the
+          App needs pull-requests: write on the calling repository. Only the
+          `decide` job (no AI, no PR code) reads the key, with the caller's
+          Vault login, and only when an approval is due. Leave empty to approve
+          with GITHUB_TOKEN.
+        required: false
+        type: string
+        default: ""
     secrets:
       VAULT_ADDR:
         required: true
@@ -597,6 +610,9 @@ jobs:
       # Required checks (wait-required-checks.sh) in the live-mode approval gate.
       checks: read
       statuses: read
+      # Vault login for the optional approval App (approval_app_vault_path).
+      # This job runs no AI and no PR code.
+      id-token: write
     outputs:
       verdict: ${{ steps.final.outputs.verdict }}
       escalation_type: ${{ steps.final.outputs.escalation_type }}
@@ -667,6 +683,45 @@ jobs:
           AGENT_COST_USD: ${{ needs.review.outputs.agent_cost_usd }}
         run: bash .pr-review-agent/scripts/ai-review-post-summary.sh
 
+      # Optional approval App (approval_app_vault_path). The approval is then
+      # submitted as the App, and no other workflow in the repository can submit
+      # an approval as that App. These steps repeat the approve step's
+      # condition, so the key is read only when an approval is due. A failure
+      # here fails the job before the approve step: no approval at all.
+      - name: Check Vault secrets (approval App)
+        id: approval-app-check
+        if: inputs.approval_app_vault_path != '' && env.SHADOW_MODE == 'false' && steps.final.outputs.verdict == 'AUTO_APPROVE' && github.event.pull_request.draft == false
+        env:
+          HAS_JWT: ${{ secrets.VAULT_JWT_PATH != '' && secrets.VAULT_JWT_ROLE != '' }}
+        run: |
+          [ "$HAS_JWT" = true ] || { echo "::error::approval_app_vault_path needs the VAULT_JWT_PATH and VAULT_JWT_ROLE secrets"; exit 1; }
+
+      - name: Read the approval App key from Vault
+        id: approval-app-secrets
+        if: inputs.approval_app_vault_path != '' && env.SHADOW_MODE == 'false' && steps.final.outputs.verdict == 'AUTO_APPROVE' && github.event.pull_request.draft == false
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+        with:
+          url: ${{ secrets.VAULT_ADDR }}
+          method: jwt
+          path: ${{ secrets.VAULT_JWT_PATH }}
+          role: ${{ secrets.VAULT_JWT_ROLE }}
+          jwtGithubAudience: ${{ secrets.VAULT_JWT_AUDIENCE }}
+          exportEnv: false
+          secrets: |
+            ${{ inputs.approval_app_vault_path }} GITHUB_APP_CLIENT_ID | APP_CLIENT_ID ;
+            ${{ inputs.approval_app_vault_path }} GITHUB_APP_PRIVATE_KEY | APP_PRIVATE_KEY ;
+
+      # The token can only write pull requests (approve), even when the App has
+      # more permissions. It is revoked when the job ends.
+      - name: Mint the approval App token
+        id: approval-app-token
+        if: inputs.approval_app_vault_path != '' && env.SHADOW_MODE == 'false' && steps.final.outputs.verdict == 'AUTO_APPROVE' && github.event.pull_request.draft == false
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ steps.approval-app-secrets.outputs.APP_CLIENT_ID }}
+          private-key: ${{ steps.approval-app-secrets.outputs.APP_PRIVATE_KEY }}
+          permission-pull-requests: write
+
       # Live mode only, explicit AUTO_APPROVE only, never on drafts (the script
       # re-reads the current draft state too).
       - name: Approve (live mode only, AUTO_APPROVE only, never on drafts)
@@ -674,6 +729,8 @@ jobs:
         env:
           # Approval is anchored to this commit and skipped if the PR moved on.
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # Empty without approval_app_vault_path: then GH_TOKEN approves.
+          APPROVE_TOKEN: ${{ steps.approval-app-token.outputs.token }}
           # Footer, as in the post step above.
           CONFIG_MODEL: ${{ needs.config.outputs.model }}
           AGENT_MODEL: ${{ needs.review.outputs.agent_model }}

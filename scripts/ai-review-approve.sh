@@ -10,7 +10,8 @@
 # ai-review-build-body.sh reads (body-head.md, body-details.md, summary-marker.md, inline-fallback.md, and
 # optionally dropped-duplicates.md in the working directory.
 # CONFIG_MODEL, AGENT_MODEL, AGENT_CLAUDE_CODE_VERSION and AGENT_COST_USD are
-# optional and passed on to ai-review-footer.sh.
+# optional and passed on to ai-review-footer.sh. APPROVE_TOKEN is optional: the
+# token that submits the approval (see below).
 set -euo pipefail
 
 : "${HEAD_SHA:?HEAD_SHA (the reviewed commit) is required}"
@@ -75,10 +76,14 @@ fold=false
 FOLD_INLINE="$fold" WITH_EXTRAS=true SHOW_TIP=false \
   bash "$(dirname "${BASH_SOURCE[0]}")/ai-review-build-body.sh" > body-final.md
 
-# Note: an approval from the built-in GITHUB_TOKEN (github-actions[bot])
-# does NOT count toward required-reviewer branch protection — this is
-# intentional. Auto-merge for the narrow auto-approve categories should
-# be handled by a separate, auditable rule, not by widening this token.
+# Who approves: APPROVE_TOKEN when it is set (an installation token of the
+# approval GitHub App, from `approval_app_vault_path`), else GH_TOKEN
+# (github-actions[bot]). Only this one call uses APPROVE_TOKEN; every read
+# above uses GH_TOKEN. Both approvals count toward the required number of
+# approvals in branch protection; neither satisfies a code-owner review. Any
+# workflow in the repository can approve as github-actions[bot] (when the
+# repository allows Actions to approve), so only an App approval tells that
+# this workflow approved.
 #
 # Re-check the head after the (possibly long) checks wait, then approve through
 # the Reviews API with commit_id = the reviewed commit, so the approval can never
@@ -86,5 +91,6 @@ FOLD_INLINE="$fold" WITH_EXTRAS=true SHOW_TIP=false \
 head_unchanged || exit 0
 jq -n --rawfile body body-final.md --arg sha "$HEAD_SHA" \
   '{event: "APPROVE", body: $body, commit_id: $sha}' > approve.json
-gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}/reviews" --input approve.json >/dev/null
+GH_TOKEN="${APPROVE_TOKEN:-${GH_TOKEN:-}}" \
+  gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}/reviews" --input approve.json >/dev/null
 echo "Approved ${HEAD_SHA}."

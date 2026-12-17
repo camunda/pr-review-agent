@@ -223,7 +223,8 @@ hand.
 - The count is every earlier agent review of this config on the PR, whether it ran
   automatically or was requested with the label. It is read from the
   `<!-- ai-review verdict=... config=<name> -->` marker on reviews posted by
-  `github-actions[bot]`. `<name>` is the `config` input of the caller workflow. Two
+  `github-actions[bot]` or by a GitHub App (the approval App of
+  `approval_app_vault_path`). Reviews by people never count. `<name>` is the `config` input of the caller workflow. Two
   configs in one repository (for example two teams that share a monorepo) each have their
   own budget, and a review of one never counts toward the other.
 - A review posted before the marker carried `config=` counts toward every config. This
@@ -308,13 +309,14 @@ skills, because the workflow parses them.
 | `egress_policy` | `block` | Deprecated, has no effect. The review job no longer filters network egress. You can remove it from your workflow. |
 | `agent_repo_token_vault_secret` | `""` | `"<vault path> <field>"` for a token that can read this repo. Use it when the caller's `GITHUB_TOKEN` cannot check out pr-review-agent (the usual case for an internal repo). Only the `config` job imports it; the agent job never sees it. Prefer a token scoped to `contents: read` on pr-review-agent. |
 | `vault_auth_method` | `jwt` | How the `config` job logs in to Vault. Only `jwt` (GitHub OIDC) is supported. |
+| `approval_app_vault_path` | `""` | Vault path of a GitHub App that submits the approval instead of `github-actions[bot]`, for example `secret/data/products/<team>/ci/github.com/apps/camunda/<app>`. The path must hold `GITHUB_APP_CLIENT_ID` and `GITHUB_APP_PRIVATE_KEY`, and the App needs `pull-requests: write` on the repository. Only the `decide` job reads the key, and only when an approval is due. See [security model](security-model.md), guarantees 7 and 8. |
 
 Secrets: `VAULT_ADDR`, `VAULT_JWT_PATH`, `VAULT_JWT_ROLE` and `VAULT_JWT_AUDIENCE`.
 Infrastructure sets them on repositories that are onboarded to Vault.
 
 The Vault role must be able to read `vault.anthropic_api_key.path`, and its token must
-have Vault's `default` policy, which allows response wrapping. Only the `config` job
-logs in. It hands the key to the agent's job as a single-use wrapping token with a TTL
+have Vault's `default` policy, which allows response wrapping. The `config` job logs
+in for the key (and the `decide` job only for `approval_app_vault_path`). It hands the key to the agent's job as a single-use wrapping token with a TTL
 of 5 minutes, through Infrastructure's shared `vault-wrapped-secrets` action (see the
 [security model](security-model.md), guarantee 8). The actions come from
 `camunda/infra-global-github-actions`, so the calling repository must allow them.
@@ -328,8 +330,8 @@ Outputs: `selected` (passed the trigger filter), `reviewed` (a verdict was produ
 The calling job must grant `contents: read`, `pull-requests: write`, `checks: read`,
 `statuses: read`, and `id-token: write`. Each job in the called workflow uses only a
 subset of these (the config job reads `pull-requests` to count reviews for
-`triggers.max_auto_reviews`). Only the `config` job, which runs no AI, uses
-`id-token: write`.
+`triggers.max_auto_reviews`). Only the `config` job and the `decide` job, which run
+no AI, use `id-token: write`. `decide` uses it only with `approval_app_vault_path`.
 Keep the calling check **non-required**. In live mode, the approval step waits for
 required checks, so it would wait for itself.
 
