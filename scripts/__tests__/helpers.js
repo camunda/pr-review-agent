@@ -115,7 +115,15 @@ function git(cwd, ...args) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 }
 
+/**
+ * A `gh api graphql` answer for wait-required-checks.sh: one required check that
+ * passed. Stubs answer it for `"api graphql"*`.
+ */
+const REQUIRED_CHECKS_PASSED = JSON.stringify({ data: { repository: { pullRequest: { commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: [
+  { __typename: 'CheckRun', name: 'Tests', status: 'COMPLETED', conclusion: 'SUCCESS', startedAt: '2026-12-17T10:00:00Z', isRequired: true },
+] } } } }] } } } } });
+
 module.exports = {
   ROOT, SCRIPTS, tmpdir, readOutputs, runScript, agentDir, configEnv, MINIMAL_CONFIG,
-  resolveConfig, ghStubDir, git,
+  resolveConfig, ghStubDir, git, REQUIRED_CHECKS_PASSED,
 };

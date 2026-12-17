@@ -4,7 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
-const { runScript, tmpdir, ghStubDir } = require('./helpers');
+const { runScript, tmpdir, ghStubDir, REQUIRED_CHECKS_PASSED } = require('./helpers');
 
 const REVIEWED = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const NEWER = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
@@ -22,7 +22,7 @@ echo "$*" >> "${dir}/calls"
 case "$*" in
   "pr view 42 --json isDraft"*) echo false ;;
   "pr view 42 --json headRefOid"*) head -n1 "${dir}/heads"; sed -i.bak 1d "${dir}/heads" ;;
-  "pr checks"*) exit 0 ;;
+  "api graphql"*) echo '${REQUIRED_CHECKS_PASSED}' ;;
   "api repos/acme/widgets/pulls/42/reviews --input approve.json") cp approve.json "${dir}/approved.json"; echo '{}' ;;
   *) echo "unexpected gh call: $*" >&2; exit 1 ;;
 esac`);

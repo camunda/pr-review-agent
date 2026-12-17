@@ -43,20 +43,21 @@ fi
 head_unchanged || exit 0
 
 # Honor the rubric's "CI passes" criterion before approving. Gate on
-# REQUIRED checks only (defined by branch protection, which a PR author
-# cannot change) — a PR can add its own always-green checks but cannot
-# satisfy a failing required one. On opened/synchronize, required checks
-# are typically still running, so WAIT for them rather than checking
+# REQUIRED checks only (defined by branch protection and rulesets, which a
+# PR author cannot change) — a PR can add its own always-green checks but
+# cannot satisfy a failing required one. On opened/synchronize, required
+# checks are typically still running, so WAIT for them rather than checking
 # once — a one-shot check would almost always see "pending" and skip
-# approval, and (unlike a push-triggered re-run) nothing would ever
-# retry it. --fail-fast stops as soon as any required check fails.
-# Fails closed: a non-zero exit (a failing required check, no required
-# checks, or an API error under `set -e`) skips the approval rather
-# than approving blindly. The job's 45-minute timeout accommodates a
-# typical full CI run; the watch loop itself has no separate limit.
+# approval, and (unlike a push-triggered re-run) nothing would ever retry
+# it. The wait stops as soon as any required check fails. Fails closed: a
+# non-zero exit (a failing required check, no required checks, or an API
+# error) skips the approval rather than approving blindly. The job's
+# 45-minute timeout accommodates a typical full CI run; the wait itself has
+# no separate limit. wait-required-checks.sh replaces `gh pr checks
+# --required --watch`, which needs `actions: read` (see that script).
 # Note: keep `ai-pr-review` itself a NON-required check, or this waits
 # on the in-progress run that is calling it and never approves.
-if ! gh pr checks "$PR" --required --watch --fail-fast --interval 30; then
+if ! bash "$(dirname "${BASH_SOURCE[0]}")/wait-required-checks.sh"; then
   echo "Required checks did not all pass — skipping approval."
   exit 0
 fi
