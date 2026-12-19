@@ -12,7 +12,7 @@ const assert = require('node:assert');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
-const { ROOT, runScript, tmpdir, ghStubDir } = require('./helpers');
+const { ROOT, runScript, tmpdir, ghStubDir, REQUIRED_CHECKS_PASSED } = require('./helpers');
 
 const MARKER = '<!-- ai-review verdict=NEEDS_HUMAN escalation_type=POLICY confidence=0.90 shadow=true -->';
 const COST_SUFFIX = ' · Cost: $0.91 (est., list price)';
@@ -297,7 +297,7 @@ function approveBody(env) {
 case "$*" in
   "pr view 42 --json isDraft"*) echo false ;;
   "pr view 42 --json headRefOid"*) echo ${sha} ;;
-  "pr checks"*) exit 0 ;;
+  "api graphql"*) echo '${REQUIRED_CHECKS_PASSED}' ;;
   "api repos/acme/widgets/pulls/42/reviews --input approve.json") cp approve.json "${dir}/approved.json"; echo '{}' ;;
   *) echo "unexpected gh call: $*" >&2; exit 1 ;;
 esac`);
