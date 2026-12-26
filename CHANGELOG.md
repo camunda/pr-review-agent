@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.2.1](https://github.com/camunda/pr-review-agent/compare/v2.2.0...v2.2.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* show the Anthropic API error in the job log when the agent call fails ([#62](https://github.com/camunda/pr-review-agent/issues/62)) ([ae2e61f](https://github.com/camunda/pr-review-agent/commit/ae2e61f0cdc881bf36d79ea363eec765dd805af0))
+
+
+### Dependencies
+
+* update anthropics/claude-code-action action to v1.0.298 ([#68](https://github.com/camunda/pr-review-agent/issues/68)) ([ffb5859](https://github.com/camunda/pr-review-agent/commit/ffb58594eb55f1a56732a81aa1e37ec2b8e24197))
+
 ## [2.2.0](https://github.com/camunda/pr-review-agent/compare/v2.1.0...v2.2.0) (2026-12-15)
 
 
