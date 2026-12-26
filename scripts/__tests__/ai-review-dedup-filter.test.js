@@ -24,6 +24,7 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { REQUIRED_CHECKS_PASSED } = require('./helpers');
 
 const SCRIPTS = path.resolve(__dirname, '..');
 const DEDUP = path.join(SCRIPTS, 'ai-review-dedup-findings.sh');
@@ -642,7 +643,8 @@ if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
   esac
   exit 0
 fi
-if [ "$1" = "pr" ] && [ "$2" = "checks" ]; then
+if [ "$1" = "api" ] && [ "$2" = "graphql" ]; then
+  echo '${REQUIRED_CHECKS_PASSED}'
   exit 0
 fi
 if [ "$1" = "api" ] && [ "$2" = "repos/acme/widgets/pulls/42/reviews" ]; then

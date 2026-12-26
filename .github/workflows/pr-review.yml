@@ -594,7 +594,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-      # `gh pr checks --required` in the live-mode approval gate.
+      # Required checks (wait-required-checks.sh) in the live-mode approval gate.
       checks: read
       statuses: read
     outputs:
